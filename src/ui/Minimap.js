@@ -1,8 +1,9 @@
-import { CASTLE_PLATEAU, LAKE } from '../world/Terrain.js';
+import { CASTLE_PLATEAU, LAKE, biomeAt } from '../world/Terrain.js';
 import { RUINS, VILLAGE } from '../world/Settlements.js';
 import { CAVERN } from '../world/Cavern.js';
 import { BOSS_ARENA } from '../combat/Boss.js';
 import { MOONSTONE_SANCTUARY, SUNKEN_WATCHTOWER, HERMIT_OVERLOOK } from '../world/BiomeLandmarks.js';
+import { fbm2D } from '../util/noise.js';
 
 // North-up overview of the part of the valley used by the main story and expanded biomes.
 // The terrain continues beyond these bounds, so positions outside the story
@@ -289,6 +290,7 @@ export class Minimap {
       </style>
       <div class="map-head"><span>VALLEY MAP</span><span class="north">N ↑</span></div>
       <div class="map-surface">
+        <canvas id="minimap-heatmap" width="128" height="128" style="position:absolute; inset:0; width:100%; height:100%; border-radius:50%; opacity:0.82; pointer-events:none;"></canvas>
         <svg class="map-art" viewBox="0 0 200 200" aria-hidden="true">
           <path d="M111 199 C126 170 130 147 143 128 C154 112 175 103 199 101 L199 199 Z"
             fill="rgba(35, 93, 116, 0.42)" stroke="rgba(115, 183, 205, 0.34)" stroke-width="1.2"/>
@@ -340,6 +342,42 @@ export class Minimap {
       setMapPosition(marker, landmark.x, landmark.z);
       landmarksEl.appendChild(marker);
     }
+
+    const hmCanvas = el.querySelector('#minimap-heatmap');
+    if (hmCanvas) {
+      const hmCtx = hmCanvas.getContext('2d');
+      const size = 128;
+      const imgData = hmCtx.createImageData(size, size);
+      const data = imgData.data;
+      const worldExtent = 760;
+      for (let py = 0; py < size; py++) {
+        for (let px = 0; px < size; px++) {
+          const idx = (py * size + px) * 4;
+          const x = (px / size - 0.5) * worldExtent;
+          const z = (py / size - 0.5) * worldExtent;
+          const h = fbm2D(x * 0.005, z * 0.005, { octaves: 3, seed: 31337 }) * 45;
+          let r = 24, g = 36, b = 48;
+          if (h < 4.0) {
+            r = 20; g = 52; b = 68;
+          } else {
+            const bio = biomeAt(x, z);
+            if (bio.primary === 1) { // magical
+              r = 65; g = 38; b = 92;
+            } else if (bio.primary === 2) { // swamp
+              r = 40; g = 55; b = 34;
+            } else {
+              r = 34; g = 56; b = 30; // temperate
+            }
+          }
+          data[idx] = r;
+          data[idx + 1] = g;
+          data[idx + 2] = b;
+          data[idx + 3] = 240;
+        }
+      }
+      hmCtx.putImageData(imgData, 0, 0);
+    }
+
     this._syncWorldMarkers();
   }
 

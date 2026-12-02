@@ -29,6 +29,7 @@ import { Minimap } from './ui/Minimap.js';
 import { Plants } from './world/Plants.js';
 import { modelStore } from './studio/ModelStore.js';
 import { ModelStudioPanel } from './studio/ModelStudioPanel.js';
+import { WorldGenStudioPanel } from './studio/WorldGenStudioPanel.js';
 
 const container = document.getElementById('app');
 const engine = new Engine(container);
@@ -160,6 +161,9 @@ const minimap = new Minimap(container, {
 // Estudio 3D integrado para subir modelos propios (.glb/.gltf/.fbx/.obj) con o sin rig
 const studio = new ModelStudioPanel(container, modelStore, engine.input, (msg) => hud.toast(msg));
 hud.onOpenStudio = () => studio.toggle();
+// Estudio de Generación Procedimental y Mapa de Calor (F4)
+const worldGenStudio = new WorldGenStudioPanel(container, world, (msg) => hud.toast(msg));
+hud.onOpenWorldGen = () => worldGenStudio.toggle();
 modelStore.subscribe((slotId) => {
   if (slotId === 'player') {
     player.applyCustomModel(modelStore);
@@ -317,18 +321,22 @@ engine.addSystem({
     minimap.update(dt);
     if (studio.open && (engine.input.wasPressed('Escape') || engine.input.wasPressed('KeyM'))) {
       studio.toggle(false);
-    } else if (!dialogue.active && !shop.open && !charPanel.open && engine.input.wasPressed('KeyM')) {
+    } else if (worldGenStudio.open && (engine.input.wasPressed('Escape') || engine.input.wasPressed('F4'))) {
+      worldGenStudio.toggle(false);
+    } else if (!dialogue.active && !shop.open && !charPanel.open && !worldGenStudio.open && engine.input.wasPressed('KeyM')) {
       studio.toggle(true);
+    } else if (!dialogue.active && !shop.open && !charPanel.open && !studio.open && engine.input.wasPressed('F4')) {
+      worldGenStudio.toggle(true);
     }
-    if (!studio.open) charPanel.update();
+    if (!studio.open && !worldGenStudio.open) charPanel.update();
 
     // Chest: F to open when standing close, showers reagents and a potion
     const cav = world.cavern;
     const nearChest = !cav.looted && player.position.distanceTo(cav.chestPos) < 3.2;
-    // A conversation or 3D Studio owns the controls
-    engine.input.suspended = dialogue.active || shop.open || charPanel.open || studio.open;
+    // A conversation or 3D Studio / WorldGen Studio owns the controls
+    engine.input.suspended = dialogue.active || shop.open || charPanel.open || studio.open || worldGenStudio.open;
     mobile.update();
-    if (studio.open) {
+    if (studio.open || worldGenStudio.open) {
       hud.setPrompt(null);
       return;
     }

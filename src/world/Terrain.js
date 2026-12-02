@@ -200,10 +200,18 @@ export class Terrain {
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geo.computeVertexNormals();
 
+    const texLoader = new THREE.TextureLoader();
+    const groundGrassTex = texLoader.load('/Grass_and_clover_ground_texture_56f2c121.jpg');
+    groundGrassTex.wrapS = THREE.RepeatWrapping;
+    groundGrassTex.wrapT = THREE.RepeatWrapping;
+    groundGrassTex.repeat.set(240, 240);
+    groundGrassTex.colorSpace = THREE.SRGBColorSpace;
+
     const mat = new THREE.MeshStandardMaterial({
       vertexColors: true,
       roughness: 0.93,
       metalness: 0.0,
+      map: groundGrassTex,
     });
 
     mat.onBeforeCompile = (shader) => {

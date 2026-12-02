@@ -166,6 +166,7 @@ export class HUD {
         #karma.outlawed .kstanding { color: #ff6a4a; animation: fpulse 1.6s ease-in-out infinite; }
       </style>
       <div id="title">veilspire</div>
+      <button type="button" id="worldgenbtn" title="Mapa de Calor y Generación (F4)">▧ Mapa de Calor</button>
       <button type="button" id="studiobtn" title="Estudio de Modelos 3D (M)">◈ Estudio 3D</button>
       <div id="helpbtn" title="Controls">?</div>
       <div id="crosshair"></div>
@@ -212,7 +213,7 @@ export class HUD {
       <div id="flightbadge">✦ FLIGHT</div>
       <div id="hint">Click to enter &nbsp;·&nbsp; WASD / arrow keys move · Shift sprint · Space jump · Q dodge · G fly<br/>
         <b>Z</b> or LMB bolt · <b>X</b> or RMB ward · E push · R ember · C frost · V levitate<br/>
-        Tab lock-on · F interact · I character · <b>M</b> estudio 3D · 1/2 potions · <b>T</b> Veilbreak<br/>
+        Tab lock-on · F interact · I character · <b>M</b> estudio 3D · <b>F4</b> mapa de calor · 1/2 potions · <b>T</b> Veilbreak<br/>
         <b>B</b> Oathlight (kept clean) · <b>N</b> Bloodtithe (earned in blood)<br/>
         Ward at the last instant to <b>parry</b> and reflect · mouse look (camera auto-follows)</div>
     `;
@@ -272,10 +273,16 @@ export class HUD {
     // playing, so the first thing on screen is not a wall of key bindings.
     this.helpBtn = el.querySelector('#helpbtn');
     this.studioBtn = el.querySelector('#studiobtn');
+    this.worldGenBtn = el.querySelector('#worldgenbtn');
     this.onOpenStudio = null;
+    this.onOpenWorldGen = null;
     this.studioBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       this.onOpenStudio?.();
+    });
+    this.worldGenBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.onOpenWorldGen?.();
     });
     this._helpOpen = true;
     this.helpBtn.addEventListener('click', (e) => {
