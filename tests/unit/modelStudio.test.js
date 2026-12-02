@@ -1,0 +1,297 @@
+import '../setup-localstorage.js';
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import * as THREE from 'three';
+import {
+  parseModelBuffer,
+  inspectModelStats,
+  configureParsedModel,
+  exportConfiguredGLB,
+} from '../../src/studio/ModelAutoConfigurator.js';
+import { RiggedModelAdapter } from '../../src/studio/RiggedModelAdapter.js';
+import { ModelStore } from '../../src/studio/ModelStore.js';
+import { analyzeMeshAnatomy } from '../../src/studio/AutoRigger.js';
+import { BUILDING_URLS, normalizeBuildingScene } from '../../src/world/BuildingAssets.js';
+import { Settlements } from '../../src/world/Settlements.js';
+import {
+  BiomeLandmarks,
+  FORK_WATCHTOWER,
+  ARCANE_WATCHTOWER,
+  SUNKEN_WATCHTOWER,
+  HERMIT_OVERLOOK,
+} from '../../src/world/BiomeLandmarks.js';
+import { canPlaceTreeAt } from '../../src/world/Vegetation.js';
+
+// Mínimos shims para que GLTFLoader y GLTFExporter funcionen en Node.js headless
+// cuando el GLB incluye texturas embebidas (como model base-rigged.glb).
+if (typeof globalThis.self === 'undefined') {
+  globalThis.self = globalThis;
+}
+if (typeof globalThis.createImageBitmap === 'undefined') {
+  globalThis.createImageBitmap = async () => ({
+    width: 4,
+    height: 4,
+    close() {},
+  });
+}
+if (typeof globalThis.FileReader === 'undefined') {
+  globalThis.FileReader = class MockFileReader {
+    async readAsArrayBuffer(blob) {
+      this.result = await blob.arrayBuffer();
+      this.onloadend?.({ target: this });
+      this.onload?.({ target: this });
+    }
+    async readAsDataURL(blob) {
+      const ab = await blob.arrayBuffer();
+      const b64 = Buffer.from(ab).toString('base64');
+      this.result = `data:${blob.type || 'application/octet-stream'};base64,${b64}`;
+      this.onloadend?.({ target: this });
+      this.onload?.({ target: this });
+    }
+  };
+}
+if (typeof globalThis.document === 'undefined') {
+  globalThis.document = {
+    createElementNS: () => ({
+      addEventListener() {},
+      removeEventListener() {},
+      style: {},
+    }),
+    createElement: () => ({
+      width: 4,
+      height: 4,
+      getContext: () => ({
+        drawImage() {},
+        getImageData: () => ({ data: new Uint8ClampedArray(64) }),
+      }),
+      toBlob: (cb) => cb(new Blob([new Uint8Array(8)], { type: 'image/png' })),
+    }),
+  };
+}
+
+function buildUnriggedHumanoid() {
+  const g = new THREE.Group();
+  const mat = new THREE.MeshStandardMaterial({ color: 0x6b7c93 });
+
+  const addBox = (w, h, d, x, y, z) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    m.position.set(x, y, z);
+    g.add(m);
+  };
+
+  // Figura humanoide centrada en Y=0 (pies en -1.0, cabeza en +1.0) mirando +Z
+  addBox(0.18, 0.88, 0.18, 0.16, -0.56, 0); // pierna izq
+  addBox(0.18, 0.88, 0.18, -0.16, -0.56, 0); // pierna der
+  addBox(0.46, 0.68, 0.24, 0, 0.22, 0); // torso
+  addBox(0.28, 0.30, 0.28, 0, 0.74, 0); // cabeza
+  addBox(0.62, 0.14, 0.14, 0.56, 0.44, 0); // brazo izq T-pose
+  addBox(0.62, 0.14, 0.14, -0.56, 0.44, 0); // brazo der T-pose
+  return g;
+}
+
+function assertSkinnedBoundingSafe(root) {
+  root.updateMatrixWorld(true);
+  let count = 0;
+  root.traverse((obj) => {
+    if (!obj.isSkinnedMesh) return;
+    count++;
+    assert.ok(obj.skeleton, 'SkinnedMesh must have skeleton');
+    assert.ok(obj.skeleton.bones.length > 0, 'skeleton must have bones');
+    assert.ok(obj.skeleton.bones.every((b) => b && b.isBone), 'every bone in skeleton.bones must be defined');
+    obj.computeBoundingSphere();
+    assert.ok(Number.isFinite(obj.boundingSphere.radius) && obj.boundingSphere.radius > 0);
+    obj.computeBoundingBox();
+    assert.ok(!obj.boundingBox.isEmpty());
+  });
+  return count;
+}
+
+describe('Veilspire 3D Model Studio pipeline', () => {
+  it('loads and configures model base-rigged.glb with normalized height, ground pivot, bone map and animations', async () => {
+    const filePath = path.resolve(process.cwd(), 'model base-rigged.glb');
+    const buf = fs.readFileSync(filePath);
+    const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+
+    const parsed = await parseModelBuffer(ab, 'model base-rigged.glb');
+    const stats = inspectModelStats(parsed.scene, parsed.animations);
+
+    assert.equal(stats.hasRig, true);
+    assert.equal(stats.boneCount, 66);
+    assert.ok(stats.rigCoverage > 0.9, `expected high bone coverage, got ${stats.rigCoverage}`);
+    assert.equal(stats.rigStandard, 'Veilspire / UE Mannequin');
+
+    const configured = configureParsedModel(parsed, { slotId: 'player' });
+    assert.equal(configured.autoRigged, false);
+    assert.ok(
+      Math.abs(configured.stats.normalizedMinY) <= 0.02,
+      `expected ground pivot Y≈0, got ${configured.stats.normalizedMinY}`,
+    );
+    assert.ok(
+      Math.abs(configured.stats.normalizedSize.y - 1.75) <= 0.05,
+      `expected player height ≈1.75, got ${configured.stats.normalizedSize.y}`,
+    );
+
+    const adapter = new RiggedModelAdapter(configured.root, {
+      clips: configured.clips,
+      boneMap: configured.boneMap,
+      slotId: 'player',
+      broom: true,
+    });
+    assert.ok(adapter.wandTip, 'adapter must expose wandTip anchor');
+    assert.ok(adapter.broom, 'player adapter must expose broom mount');
+
+    const armBone = adapter._rig.upperArmL?.bone;
+    assert.ok(armBone, 'upperArmL bone should be resolved');
+    const qBefore = armBone.quaternion.clone();
+
+    adapter.triggerCast();
+    for (let i = 0; i < 20; i++) {
+      adapter.animate(1 / 60, { mode: 'move', speed01: 0.9 });
+    }
+
+    assert.ok(assertSkinnedBoundingSafe(configured.root) > 0, 'configured root SkinnedMeshes must compute bounding sphere');
+    assert.ok(assertSkinnedBoundingSafe(adapter.root) > 0, 'adapter root SkinnedMeshes must compute bounding sphere');
+
+    const qAfter = armBone.quaternion;
+    assert.ok(!Number.isNaN(qAfter.x) && !Number.isNaN(qAfter.w), 'bone quaternion must stay finite');
+    assert.ok(qBefore.angleTo(qAfter) > 0.01, 'procedural animation should drive rigged bones');
+    adapter.dispose();
+  });
+
+  it('auto-rigs an unrigged humanoid mesh, normalizes weights, animates and exports a valid rigged GLB', async () => {
+    const rawGroup = buildUnriggedHumanoid();
+    const anatomy = analyzeMeshAnatomy(rawGroup);
+    assert.equal(anatomy.poseType, 'T-Pose');
+    assert.ok(anatomy.landmarks.pelvis);
+    assert.ok(anatomy.landmarks.wristL);
+
+    const configured = configureParsedModel(
+      { scene: rawGroup, animations: [], format: 'OBJ' },
+      { slotId: 'player', autoRigIfUnrigged: true, skinningMode: 'smooth' },
+    );
+
+    assert.equal(configured.autoRigged, true);
+    assert.equal(configured.rigInfo.hasRig, true);
+    assert.ok(configured.rigInfo.coverage > 0.9);
+
+    let skinnedCount = 0;
+    configured.root.traverse((o) => {
+      if (!o.isSkinnedMesh) return;
+      skinnedCount++;
+      const weights = o.geometry.attributes.skinWeight;
+      assert.ok(weights && weights.count > 0);
+      // Verificar que los pesos están normalizados (~1.0) en todos los vértices
+      for (let i = 0; i < weights.count; i++) {
+        const sum = weights.getX(i) + weights.getY(i) + weights.getZ(i) + weights.getW(i);
+        assert.ok(Math.abs(sum - 1) < 0.02, `expected weight sum ≈ 1, got ${sum}`);
+      }
+    });
+    assert.ok(skinnedCount >= 6, `expected skinned meshes, got ${skinnedCount}`);
+
+    const adapter = new RiggedModelAdapter(configured.root, {
+      clips: configured.clips,
+      boneMap: configured.boneMap,
+      slotId: 'player',
+      broom: true,
+    });
+    adapter.animate(1 / 60, { mode: 'fly', speed01: 1 });
+    adapter.animate(1 / 60, { mode: 'jump', speed01: 0.4 });
+    assert.ok(assertSkinnedBoundingSafe(adapter.root) >= 6);
+    assert.ok(adapter.wandTip);
+    adapter.dispose();
+
+    const glb = await exportConfiguredGLB(configured, { includeBakedClips: true });
+    assert.ok(glb instanceof ArrayBuffer && glb.byteLength > 1000, 'exported GLB must be non-empty');
+    const magic = new TextDecoder().decode(new Uint8Array(glb, 0, 4));
+    assert.equal(magic, 'glTF');
+
+    const reparsed = await parseModelBuffer(glb, 'auto-rigged-export.glb');
+    const restats = inspectModelStats(reparsed.scene, reparsed.animations);
+    assert.equal(restats.hasRig, true);
+    assert.ok(restats.animationNames.length >= 4, 'exported GLB should embed baked procedural clips');
+    assert.ok(assertSkinnedBoundingSafe(reparsed.scene) >= 6);
+  });
+
+  it('persists configured slots in ModelStore (Node-safe) and emits live hot-swap notifications', async () => {
+    const store = new ModelStore();
+    const events = [];
+    store.subscribe((slotId, rec) => events.push({ slotId, active: Boolean(rec) }));
+
+    const filePath = path.resolve(process.cwd(), 'model base-rigged.glb');
+    const buf = fs.readFileSync(filePath);
+    const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+
+    await store.saveSlot('player', {
+      fileName: 'hero.glb',
+      glbBuffer: ab,
+      config: { slotId: 'player' },
+      alreadyExported: false,
+    });
+
+    assert.equal(store.hasSlot('player'), true);
+    const adapter = store.createAdapter('player', { broom: true });
+    assert.ok(adapter);
+    assert.ok(assertSkinnedBoundingSafe(adapter.root) > 0);
+    adapter.dispose();
+
+    await store.removeSlot('player');
+    assert.equal(store.hasSlot('player'), false);
+    assert.deepEqual(events, [
+      { slotId: 'player', active: true },
+      { slotId: 'player', active: false },
+    ]);
+  });
+
+  it('normalizes casa.glb and casa2.glb building assets and integrates them into Settlements and BiomeLandmarks', async () => {
+    for (const [kind, relPublic] of [
+      ['house', 'public/assets/casa.glb'],
+      ['watchtower', 'public/assets/casa2.glb'],
+    ]) {
+      assert.ok(BUILDING_URLS[kind], `BUILDING_URLS must define ${kind}`);
+      const fullPath = path.resolve(process.cwd(), relPublic);
+      assert.ok(fs.existsSync(fullPath), `${relPublic} must exist in public/assets`);
+      const buf = fs.readFileSync(fullPath);
+      const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+      const parsed = await parseModelBuffer(ab, path.basename(fullPath));
+      const stats = inspectModelStats(parsed.scene, parsed.animations);
+      assert.ok(stats.triangleCount > 1000, `${relPublic} should contain detailed geometry`);
+
+      const normalized = normalizeBuildingScene(parsed.scene);
+      assert.ok(Math.abs(normalized.unitSize.y - 1.0) < 0.02, `${kind} unit height should normalize to 1.0`);
+      const box = new THREE.Box3().setFromObject(normalized.root);
+      const center = new THREE.Vector3();
+      box.getCenter(center);
+      assert.ok(Math.abs(box.min.y) < 0.02, `${kind} base pivot must sit on Y=0, got ${box.min.y}`);
+      assert.ok(Math.abs(center.x) < 0.02 && Math.abs(center.z) < 0.02, `${kind} must center X/Z around 0`);
+    }
+
+    const settlements = new Settlements(new THREE.Scene(), null);
+    assert.equal(settlements._houseAnchors.length, 7, 'Mirefall must anchor all 7 cottages');
+    for (const h of settlements._houseAnchors) {
+      assert.equal(h.anchor.userData.dynamic, true);
+      assert.ok(h.targetHeight >= 5.0 && h.targetHeight <= 6.2);
+      assert.ok(h.anchor.getObjectByName('__fallbackBuilding'));
+    }
+    assert.ok(settlements.colliders.length >= 7);
+    assert.equal(settlements.buildingRects.length, 7);
+
+    const landmarks = new BiomeLandmarks(new THREE.Scene());
+    assert.equal(landmarks._buildingAnchors.length, 4, 'BiomeLandmarks must place 3 watchtowers + 1 hermit cottage');
+    const kinds = landmarks._buildingAnchors.map((b) => b.kind).sort();
+    assert.deepEqual(kinds, ['house', 'watchtower', 'watchtower', 'watchtower']);
+    for (const b of landmarks._buildingAnchors) {
+      assert.equal(b.anchor.userData.dynamic, true);
+      assert.ok(b.anchor.getObjectByName('__fallbackBuilding'));
+    }
+
+    for (const poi of [SUNKEN_WATCHTOWER, FORK_WATCHTOWER, ARCANE_WATCHTOWER, HERMIT_OVERLOOK]) {
+      assert.equal(
+        canPlaceTreeAt(poi.x, poi.z, landmarks.buildingRects, landmarks.clearings),
+        false,
+        `trees must stay outside building clearing (${poi.x}, ${poi.z})`,
+      );
+    }
+  });
+});

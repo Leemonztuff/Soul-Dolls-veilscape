@@ -1,0 +1,6 @@
+{
+  "name": "SoulDolls - Veilspire",
+  "description": "RPG de coleccionismo y captura de criaturas en mundo abierto procedural con Three.js.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
