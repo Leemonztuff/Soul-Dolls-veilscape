@@ -173,14 +173,14 @@ export class HUD {
       </div>
       <div id="counterflash">PARRY</div>
       <div id="spells">
-        <div class="slot" id="slot-bolt" style="background-image:url('/assets/icons/spell_arcane_blast.jpg')"><div class="key">LMB / Z</div></div>
-        <div class="slot" id="slot-ward" style="background-image:url('/assets/icons/spell_holy_divineprotection.jpg')"><div class="key">RMB / X</div></div>
-        <div class="slot" id="slot-push" style="background-image:url('/assets/icons/spell_nature_cyclone.jpg')"><div class="key">E</div></div>
-        <div class="slot" id="slot-ember" style="background-image:url('/assets/icons/spell_fire_immolation.jpg')"><div class="key">R</div></div>
-        <div class="slot" id="slot-frost" style="background-image:url('/assets/icons/spell_frost_frostbolt02.jpg')"><div class="key">C</div></div>
-        <div class="slot" id="slot-lev" style="background-image:url('/assets/icons/spell_nature_swiftness.jpg')"><div class="key">V</div></div>
-        <div class="slot karma-slot" id="slot-oath" style="background-image:url('/assets/icons/spell_holy_blessingofprotection.jpg')"><div class="key">B</div></div>
-        <div class="slot karma-slot" id="slot-tithe" style="background-image:url('/assets/icons/spell_shadow_lifedrain.jpg')"><div class="key">N</div></div>
+        <div class="slot" id="slot-bolt" style="background-image:url('/assets/2d/icons/spells/spell_arcane_blast.jpg')"><div class="key">LMB / Z</div></div>
+        <div class="slot" id="slot-ward" style="background-image:url('/assets/2d/icons/spells/spell_holy_divineprotection.jpg')"><div class="key">RMB / X</div></div>
+        <div class="slot" id="slot-push" style="background-image:url('/assets/2d/icons/spells/spell_nature_cyclone.jpg')"><div class="key">E</div></div>
+        <div class="slot" id="slot-ember" style="background-image:url('/assets/2d/icons/spells/spell_fire_immolation.jpg')"><div class="key">R</div></div>
+        <div class="slot" id="slot-frost" style="background-image:url('/assets/2d/icons/spells/spell_frost_frostbolt02.jpg')"><div class="key">C</div></div>
+        <div class="slot" id="slot-lev" style="background-image:url('/assets/2d/icons/spells/spell_nature_swiftness.jpg')"><div class="key">V</div></div>
+        <div class="slot karma-slot" id="slot-oath" style="background-image:url('/assets/2d/icons/spells/spell_holy_blessingofprotection.jpg')"><div class="key">B</div></div>
+        <div class="slot karma-slot" id="slot-tithe" style="background-image:url('/assets/2d/icons/spells/spell_shadow_lifedrain.jpg')"><div class="key">N</div></div>
       </div>
       <div id="lockon">◇</div>
       <div id="target"><div class="tname"></div>

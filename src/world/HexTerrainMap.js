@@ -107,14 +107,17 @@ export function classifyTerrainPoint(x, z, seed = DEFAULT_TERRAIN_SEED) {
     (swampBias > 0.55 && height < 20 && slope < 0.55)
   ) {
     family = 'swamp';
+  } else if (castleDistance < CASTLE_PLATEAU.radius * 0.6) {
+    // Interior del patio y plaza de armas del castillo: empedrado Wesnoth.
+    family = 'castleStone';
   } else if (pathDistance < 5.5) {
     family = 'road';
   } else if (pathDistance < 9.5) {
     family = 'sandyPath';
-  } else if (
-    castleDistance < CASTLE_PLATEAU.radius * 0.72 ||
-    (lakeDistance > LAKE.radius * 1.05 && flow > 0.7)
-  ) {
+  } else if (castleDistance < CASTLE_PLATEAU.radius * 0.74) {
+    // Contorno inmediato de la muralla sobre la meseta del castillo.
+    family = 'castleStone';
+  } else if (lakeDistance > LAKE.radius * 1.05 && flow > 0.7) {
     family = 'dirtDark';
   } else if (
     (magicalBias > 0.5 && moisture > 0.28) ||

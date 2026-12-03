@@ -597,18 +597,18 @@ export class MobileControls {
         <button type="button" class="mc-btn mc-dodge" data-press="KeyQ"><span class="g">⇢</span>dodge</button>
         <button type="button" class="mc-btn mc-jump" data-press="Space"><span class="g">↑</span>jump</button>
         <button type="button" class="mc-btn mc-sprint" data-hold="ShiftLeft"><span class="g">≫</span>run</button>
-        <button type="button" class="mc-btn mc-ward ward has-icon" data-hold="KeyX" style="background-image:url('/assets/icons/spell_holy_divineprotection.jpg')"><span class="lbl">ward</span></button>
-        <button type="button" class="mc-btn mc-attack primary has-icon" data-press="KeyZ" style="background-image:url('/assets/icons/spell_arcane_blast.jpg')"><span class="lbl">bolt</span></button>
+        <button type="button" class="mc-btn mc-ward ward has-icon" data-hold="KeyX" style="background-image:url('/assets/2d/icons/spells/spell_holy_divineprotection.jpg')"><span class="lbl">ward</span></button>
+        <button type="button" class="mc-btn mc-attack primary has-icon" data-press="KeyZ" style="background-image:url('/assets/2d/icons/spells/spell_arcane_blast.jpg')"><span class="lbl">bolt</span></button>
       </div>
 
       <div id="mc-spells">
-        <button type="button" class="mc-spell" data-press="KeyE" style="background-image:url('/assets/icons/spell_nature_cyclone.jpg')"><span class="lbl">push</span></button>
-        <button type="button" class="mc-spell" data-press="KeyR" style="background-image:url('/assets/icons/spell_fire_immolation.jpg')"><span class="lbl">ember</span></button>
-        <button type="button" class="mc-spell" data-press="KeyC" style="background-image:url('/assets/icons/spell_frost_frostbolt02.jpg')"><span class="lbl">frost</span></button>
-        <button type="button" class="mc-spell" data-press="KeyV" style="background-image:url('/assets/icons/spell_nature_swiftness.jpg')"><span class="lbl">lift</span></button>
-        <button type="button" class="mc-spell" data-press="KeyT" style="background-image:url('/assets/icons/spell_shadow_shadowfury.jpg')"><span class="lbl">ult</span></button>
-        <button type="button" class="mc-spell" data-press="KeyB" style="background-image:url('/assets/icons/spell_holy_blessingofprotection.jpg')"><span class="lbl">oath</span></button>
-        <button type="button" class="mc-spell" data-press="KeyN" style="background-image:url('/assets/icons/spell_shadow_lifedrain.jpg')"><span class="lbl">tithe</span></button>
+        <button type="button" class="mc-spell" data-press="KeyE" style="background-image:url('/assets/2d/icons/spells/spell_nature_cyclone.jpg')"><span class="lbl">push</span></button>
+        <button type="button" class="mc-spell" data-press="KeyR" style="background-image:url('/assets/2d/icons/spells/spell_fire_immolation.jpg')"><span class="lbl">ember</span></button>
+        <button type="button" class="mc-spell" data-press="KeyC" style="background-image:url('/assets/2d/icons/spells/spell_frost_frostbolt02.jpg')"><span class="lbl">frost</span></button>
+        <button type="button" class="mc-spell" data-press="KeyV" style="background-image:url('/assets/2d/icons/spells/spell_nature_swiftness.jpg')"><span class="lbl">lift</span></button>
+        <button type="button" class="mc-spell" data-press="KeyT" style="background-image:url('/assets/2d/icons/spells/spell_shadow_shadowfury.jpg')"><span class="lbl">ult</span></button>
+        <button type="button" class="mc-spell" data-press="KeyB" style="background-image:url('/assets/2d/icons/spells/spell_holy_blessingofprotection.jpg')"><span class="lbl">oath</span></button>
+        <button type="button" class="mc-spell" data-press="KeyN" style="background-image:url('/assets/2d/icons/spells/spell_shadow_lifedrain.jpg')"><span class="lbl">tithe</span></button>
       </div>
     `;
 

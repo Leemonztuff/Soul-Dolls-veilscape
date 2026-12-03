@@ -62,9 +62,11 @@ export class Water {
     this.mesh = new THREE.Mesh(geo, mat);
     this.mesh.position.y = waterLevel;
     this.mesh.receiveShadow = !lowEnd;
+    this.mesh.userData.skipSSAO = true;
     scene.add(this.mesh);
 
     this.streamGroup = new THREE.Group();
+    this.streamGroup.userData.skipSSAO = true;
     this._streamShaders = [];
     scene.add(this.streamGroup);
     this.rebuildStreams(options.seed ?? DEFAULT_TERRAIN_SEED, options);
@@ -165,6 +167,7 @@ export class Water {
 
       const streamMesh = new THREE.Mesh(geo, streamMat);
       streamMesh.receiveShadow = !lowEnd;
+      streamMesh.userData.skipSSAO = true;
       this.streamGroup.add(streamMesh);
     }
   }

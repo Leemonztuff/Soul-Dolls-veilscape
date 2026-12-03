@@ -9,7 +9,7 @@ import { applyAnimeCharacterShader, enableOutlineLayer } from '../core/ToonShade
 // (`soultrainerSD-rigged.glb`) para reemplazar al modelo procedural sin bloquear
 // el arranque del engine ni duplicar texturas PBR en GPU.
 
-export const DEFAULT_PLAYER_MODEL_URL = './assets/sd/soultrainerSD-rigged.glb';
+export const DEFAULT_PLAYER_MODEL_URL = './assets/3d/characters/soultrainer/soultrainerSD-rigged.glb';
 
 let templatePromise = null;
 

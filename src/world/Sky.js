@@ -94,6 +94,7 @@ export class Sky {
       })
     );
     dome.frustumCulled = false;
+    dome.userData.skipSSAO = true;
     scene.add(dome);
     this.dome = dome;
 

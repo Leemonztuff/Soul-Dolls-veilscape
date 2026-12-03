@@ -14,7 +14,7 @@ const icons = [
   'spell_shadow_lifedrain.jpg'
 ];
 
-const dir = path.join(process.cwd(), 'public', 'assets', 'icons');
+const dir = path.join(process.cwd(), 'public', 'assets', '2d', 'icons', 'spells');
 if (!fs.existsSync(dir)) {
   fs.mkdirSync(dir, { recursive: true });
 }

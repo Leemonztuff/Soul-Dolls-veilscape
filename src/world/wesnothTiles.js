@@ -133,6 +133,21 @@ export const WESNOTH_FAMILIES = {
     styles: { base: 'flat/road' },
     defaultStyle: 'base',
   },
+  castleStone: {
+    label: 'Piedra de castillo',
+    priority: 6.8,
+    color: '#8f8b84',
+    base: [
+      'interior/stone-regular',
+      'interior/stone-regular2',
+      'interior/stone-regular3',
+      'interior/stone-regular4',
+      'interior/stone-regular5',
+      'castle/cobbles-keep',
+    ],
+    styles: { base: 'interior/stone-regular' },
+    defaultStyle: 'base',
+  },
   hills: {
     label: 'Colinas',
     priority: 7,
@@ -168,8 +183,24 @@ export function transitionStem(familyKey, style = null) {
   return family.styles[style] ?? family.styles[family.defaultStyle] ?? null;
 }
 
+/**
+ * Pure Wesnoth cut-stone tiles (no embedded 2D castle/archway sprites) cached
+ * locally by `fetch:wesnoth` for 3D castle courtyard and masonry wall baking.
+ */
+export const WESNOTH_CASTLE_WALL_TILES = [
+  'castle/cobbles-keep.png',
+  'interior/stone-regular.png',
+  'interior/stone-regular2.png',
+  'interior/stone-regular3.png',
+  'interior/stone-regular4.png',
+  'interior/stone-regular5.png',
+];
+
 /** All PNG paths (relative to the terrain root) required by the manifest. */
-export function collectWesnothTiles(families = WESNOTH_FAMILIES) {
+export function collectWesnothTiles(
+  families = WESNOTH_FAMILIES,
+  extraTiles = families === WESNOTH_FAMILIES ? WESNOTH_CASTLE_WALL_TILES : [],
+) {
   const paths = new Set();
   for (const family of Object.values(families)) {
     for (const stem of family.base) paths.add(`${stem}.png`);
@@ -179,6 +210,7 @@ export function collectWesnothTiles(families = WESNOTH_FAMILIES) {
       }
     }
   }
+  for (const extra of extraTiles) paths.add(extra);
   return [...paths].sort();
 }
 

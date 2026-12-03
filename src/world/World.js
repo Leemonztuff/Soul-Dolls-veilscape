@@ -10,7 +10,8 @@ import { Classroom, MovingStair } from './Classroom.js';
 import { BiomeLandmarks } from './BiomeLandmarks.js';
 import { setBuildingAssetManager } from './BuildingAssets.js';
 import { generateEnemySpawns } from './Ecosystem.js';
-import { HexTerrainSkin } from './HexTerrainSkin.js';
+import { ProceduralTerrainSkin } from './ProceduralTerrainSkin.js';
+import { setCastlePixelTextures } from './Castle.js';
 import { resolveCapsuleColliders, ledgeHeight } from '../util/collisionMath.js';
 import { isLowEndMobile, prefersTouchLayout } from '../util/deviceProfile.js';
 
@@ -92,19 +93,23 @@ export class World {
       }
     }
 
-    // Wesnoth-style hex skin. Loaded asynchronously so gameplay can start
-    // immediately; if the curated tiles are missing the terrain keeps its
-    // original material.
-    this.hexSkin = new HexTerrainSkin(this.terrain, { seed: this.terrain.seed });
-    this.hexSkinReady = this.hexSkin.enable()
-      .then((result) => {
-        if (result && assetManager) assetManager.markPersistent(result.texture);
-        return result;
-      })
-      .catch((err) => {
-        console.warn('[hex-skin] disabled:', err?.message ?? err);
-        return null;
-      });
+    // Seed-driven procedural Brand-Kit pixel-art PBR terrain + castle textures.
+    this.pixelSkin = new ProceduralTerrainSkin(this.terrain, {
+      seed: this._terrainSeed,
+      tileSize: 64,
+      tileMeters: 6.0,
+      normalStrength: 1.05,
+      worldOptions: this._terrainOptions,
+    });
+    const pixelRes = this.pixelSkin.enable();
+    if (pixelRes && assetManager) {
+      assetManager.markPersistent(
+        pixelRes.albedoTex,
+        pixelRes.normalRoughTex,
+        pixelRes.controlTex,
+      );
+    }
+    setCastlePixelTextures({ seed: 1337, tileSize: 64, normalStrength: 1.0 });
 
     this._rebuildColliderGrid();
   }
@@ -135,10 +140,10 @@ export class World {
     }
   }
 
-  // Applies the studio rules to the live world. Terrain, water and vegetation
-  // are rebuilt, colliders rehashed and the hex skin re-baked on the new mesh.
+  // Applies the studio rules to the live world. Terrain, water, vegetation, and
+  // procedural pixel-art PBR skins are rebuilt deterministically from the rules.
   regenerate(rules = {}) {
-    this.hexSkin?.dispose();
+    this.pixelSkin?.dispose();
 
     if (this.terrain) {
       if (this.terrain.partition?.disposeAll) this.terrain.partition.disposeAll();
@@ -159,6 +164,7 @@ export class World {
       elevationScale: rules.elevationScale,
       octaves: rules.octaves,
       waterLevel: rules.waterLevel,
+      biomeThreshold: rules.biomeThreshold,
     };
     this._waterLevel = rules.waterLevel ?? WATER_LEVEL;
 
@@ -191,6 +197,24 @@ export class World {
       vegetation: this.vegetation.partition,
     };
     this._rebuildColliderGrid();
+
+    const tileSize = rules.tileSize ?? 64;
+    const tileMeters = rules.tileMeters ?? 6.0;
+    const normalStrength = rules.normalStrength ?? 1.05;
+    this.pixelSkin = new ProceduralTerrainSkin(this.terrain, {
+      seed: this._terrainSeed,
+      tileSize,
+      tileMeters,
+      normalStrength,
+      worldOptions: this._terrainOptions,
+    });
+    const pixelRes = this.pixelSkin.enable();
+    setCastlePixelTextures({
+      seed: this._terrainSeed + 1326,
+      tileSize,
+      normalStrength,
+    });
+
     if (this.assetManager) {
       this.assetManager.markPersistent(
         this.terrain.material,
@@ -200,18 +224,14 @@ export class World {
         this.vegetation.group,
         this.water.streamGroup,
       );
+      if (pixelRes) {
+        this.assetManager.markPersistent(
+          pixelRes.albedoTex,
+          pixelRes.normalRoughTex,
+          pixelRes.controlTex,
+        );
+      }
     }
-
-    this.hexSkin = new HexTerrainSkin(this.terrain, { seed: this._terrainSeed });
-    this.hexSkinReady = this.hexSkin.enable()
-      .then((result) => {
-        if (result && this.assetManager) this.assetManager.markPersistent(result.texture);
-        return result;
-      })
-      .catch((err) => {
-        console.warn('[hex-skin] disabled:', err?.message ?? err);
-        return null;
-      });
   }
 
   // Walkable height: terrain, raised by interior floors, the moving stair, and

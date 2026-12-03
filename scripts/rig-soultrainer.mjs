@@ -20,8 +20,8 @@ if (typeof globalThis.FileReader === 'undefined') {
   };
 }
 
-const SRC_PATH = path.resolve(process.cwd(), 'public/assets/sd/soultrainerSD.glb');
-const OUT_PATH = path.resolve(process.cwd(), 'public/assets/sd/soultrainerSD-rigged.glb');
+const SRC_PATH = path.resolve(process.cwd(), 'public/assets/3d/characters/soultrainer/soultrainerSD.glb');
+const OUT_PATH = path.resolve(process.cwd(), 'public/assets/3d/characters/soultrainer/soultrainerSD-rigged.glb');
 
 // Extrae los buffers originales de imágenes WebP y samplers/material del GLB fuente
 // para re-inyectarlos sin pérdida tras la exportación del esqueleto y skinning en Node.

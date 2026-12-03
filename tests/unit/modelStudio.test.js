@@ -14,6 +14,8 @@ import { RiggedModelAdapter } from '../../src/studio/RiggedModelAdapter.js';
 import { ModelStore } from '../../src/studio/ModelStore.js';
 import { analyzeMeshAnatomy } from '../../src/studio/AutoRigger.js';
 import { BUILDING_URLS, normalizeBuildingScene } from '../../src/world/BuildingAssets.js';
+import { DEFAULT_PLAYER_MODEL_URL } from '../../src/player/PlayerAssets.js';
+import { BILLBOARD_PATHS, resolveBillboardUrl } from '../../src/world/Billboards.js';
 import { Settlements } from '../../src/world/Settlements.js';
 import {
   BiomeLandmarks,
@@ -110,7 +112,7 @@ function assertSkinnedBoundingSafe(root) {
 
 describe('Veilspire 3D Model Studio pipeline', () => {
   it('loads and configures model base-rigged.glb with normalized height, ground pivot, bone map and animations', async () => {
-    const filePath = path.resolve(process.cwd(), 'model base-rigged.glb');
+    const filePath = path.resolve(process.cwd(), 'public/assets/3d/characters/model-base-rigged.glb');
     const buf = fs.readFileSync(filePath);
     const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
 
@@ -219,7 +221,7 @@ describe('Veilspire 3D Model Studio pipeline', () => {
     const events = [];
     store.subscribe((slotId, rec) => events.push({ slotId, active: Boolean(rec) }));
 
-    const filePath = path.resolve(process.cwd(), 'model base-rigged.glb');
+    const filePath = path.resolve(process.cwd(), 'public/assets/3d/characters/model-base-rigged.glb');
     const buf = fs.readFileSync(filePath);
     const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
 
@@ -246,8 +248,8 @@ describe('Veilspire 3D Model Studio pipeline', () => {
 
   it('normalizes casa.glb and casa2.glb building assets and integrates them into Settlements and BiomeLandmarks', async () => {
     for (const [kind, relPublic] of [
-      ['house', 'public/assets/casa.glb'],
-      ['watchtower', 'public/assets/casa2.glb'],
+      ['house', 'public/assets/3d/buildings/casa.glb'],
+      ['watchtower', 'public/assets/3d/buildings/casa2.glb'],
     ]) {
       assert.ok(BUILDING_URLS[kind], `BUILDING_URLS must define ${kind}`);
       const fullPath = path.resolve(process.cwd(), relPublic);
@@ -302,8 +304,8 @@ describe('Veilspire 3D Model Studio pipeline', () => {
   });
 
   it('auto-rigs soultrainerSD.glb (chibi SD proportions) and serves valid pre-rigged soultrainerSD-rigged.glb with WebP PBR textures', async () => {
-    const rawPath = path.resolve(process.cwd(), 'public/assets/sd/soultrainerSD.glb');
-    const riggedPath = path.resolve(process.cwd(), 'public/assets/sd/soultrainerSD-rigged.glb');
+    const rawPath = path.resolve(process.cwd(), 'public/assets/3d/characters/soultrainer/soultrainerSD.glb');
+    const riggedPath = path.resolve(process.cwd(), 'public/assets/3d/characters/soultrainer/soultrainerSD-rigged.glb');
     assert.ok(fs.existsSync(rawPath), 'soultrainerSD.glb must exist');
     assert.ok(fs.existsSync(riggedPath), 'soultrainerSD-rigged.glb must exist');
 
@@ -360,5 +362,18 @@ describe('Veilspire 3D Model Studio pipeline', () => {
     adapter.animate(1 / 60, { mode: 'fly', speed01: 0.8 });
     assert.equal(adapter.broom.visible, true);
     adapter.dispose();
+  });
+
+  it('resolves all organized 3D models and 2D billboard assets inside public/assets without missing paths', () => {
+    const resolvePublic = (relUrl) => path.resolve(process.cwd(), 'public', relUrl.replace(/^\.?\//, ''));
+
+    assert.ok(fs.existsSync(resolvePublic(DEFAULT_PLAYER_MODEL_URL)), 'default player model must exist');
+    for (const [kind, url] of Object.entries(BUILDING_URLS)) {
+      assert.ok(fs.existsSync(resolvePublic(url)), `building asset ${kind} (${url}) must exist`);
+    }
+    for (const filename of Object.keys(BILLBOARD_PATHS)) {
+      const url = resolveBillboardUrl(filename);
+      assert.ok(fs.existsSync(resolvePublic(url)), `billboard asset ${filename} (${url}) must exist`);
+    }
   });
 });

@@ -10,11 +10,11 @@ import { applyRampToonShader } from '../core/ToonShaders.js';
 // fuera del frustum vía AssetManager.
 
 export const BUILDING_URLS = Object.freeze({
-  house: './casa.glb',
-  watchtower: './casa2.glb',
-  build01: './build01.glb',
-  hause: './hause.glb',
-  farol: './farol.glb',
+  house: './assets/3d/buildings/casa.glb',
+  watchtower: './assets/3d/buildings/casa2.glb',
+  build01: './assets/3d/buildings/build01.glb',
+  hause: './assets/3d/buildings/hause.glb',
+  farol: './assets/3d/props/farol.glb',
 });
 
 const templateCache = new Map(); // kind -> Promise<NormalizedBuildingTemplate | null>

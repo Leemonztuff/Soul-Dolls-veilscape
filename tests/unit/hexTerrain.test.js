@@ -243,9 +243,10 @@ describe('HexBakePlan', () => {
     assert.ok(one.stats.transitionCount > 0);
   });
 
-  it('ships every planned tile as a 72x72 PNG', () => {
+  it('ships every planned and manifest tile as a 72x72 PNG', () => {
     const signature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-    for (const tile of getPlan().stats.tiles) {
+    const allTiles = new Set([...getPlan().stats.tiles, ...collectWesnothTiles()]);
+    for (const tile of allTiles) {
       const file = join(TILE_ROOT, tile);
       assert.ok(existsSync(file), `missing ${tile}`);
       const buffer = readFileSync(file);

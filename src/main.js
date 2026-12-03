@@ -162,7 +162,7 @@ const minimap = new Minimap(container, {
 const studio = new ModelStudioPanel(container, modelStore, engine.input, (msg) => hud.toast(msg));
 hud.onOpenStudio = () => studio.toggle();
 // Estudio de Generación Procedimental y Mapa de Calor (F4)
-const worldGenStudio = new WorldGenStudioPanel(container, world, (msg) => hud.toast(msg));
+const worldGenStudio = new WorldGenStudioPanel(container, world, (msg) => hud.toast(msg), engine);
 worldGenStudio.onApply = (rules) => {
   world.regenerate(rules);
   minimap.renderTerrainHeatmap(rules.seed, {

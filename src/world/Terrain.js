@@ -212,6 +212,34 @@ export class Terrain {
     this._shader = null;
     this.hexSkinEnabled = false;
     this.hexBlend = 0;
+    this.pixelSkinEnabled = false;
+    this._fallbackWhiteTex = (() => {
+      const tex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1, THREE.RGBAFormat);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.needsUpdate = true;
+      return tex;
+    })();
+    this._fallbackNRTex = (() => {
+      const tex = new THREE.DataTexture(new Uint8Array([128, 128, 255, 224]), 1, 1, THREE.RGBAFormat);
+      tex.colorSpace = THREE.NoColorSpace;
+      tex.needsUpdate = true;
+      return tex;
+    })();
+    this._fallbackZeroTex = (() => {
+      const tex = new THREE.DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1, THREE.RGBAFormat);
+      tex.colorSpace = THREE.NoColorSpace;
+      tex.needsUpdate = true;
+      return tex;
+    })();
+    this._pixelUniforms = {
+      uPixelSkinActive: { value: 0 },
+      uPixelAtlasAlbedo: { value: this._fallbackWhiteTex },
+      uPixelAtlasNR: { value: this._fallbackNRTex },
+      uControlMap: { value: this._fallbackZeroTex },
+      uTileFreq: { value: 1 / 6.0 },
+      uTilePx: { value: 64.0 },
+      uNormalStrength: { value: 1.05 },
+    };
     this.segments = options.segments ?? (isLowEndMobile() ? 160 : (prefersTouchLayout() ? 192 : SEGMENTS));
 
     this.material = this._createMaterial();
@@ -246,7 +274,7 @@ export class Terrain {
 
   _createMaterial() {
     const texLoader = new THREE.TextureLoader();
-    this.groundGrassTex = texLoader.load('/Grass_and_clover_ground_texture_56f2c121.jpg');
+    this.groundGrassTex = texLoader.load('/assets/2d/textures/ground/Grass_and_clover_ground_texture_56f2c121.jpg');
     this.groundGrassTex.wrapS = THREE.RepeatWrapping;
     this.groundGrassTex.wrapT = THREE.RepeatWrapping;
     this.groundGrassTex.repeat.set(240, 240);
@@ -266,17 +294,34 @@ export class Terrain {
       // nothing and keeps low-tier ground from reading as a flat blur.
       shader.uniforms.uDetail = { value: isLowEndMobile() ? 0.35 : 1 };
       shader.uniforms.uHexBlend = { value: this.hexBlend };
+      shader.uniforms.uPixelSkinActive = this._pixelUniforms.uPixelSkinActive;
+      shader.uniforms.uPixelAtlasAlbedo = this._pixelUniforms.uPixelAtlasAlbedo;
+      shader.uniforms.uPixelAtlasNR = this._pixelUniforms.uPixelAtlasNR;
+      shader.uniforms.uControlMap = this._pixelUniforms.uControlMap;
+      shader.uniforms.uTileFreq = this._pixelUniforms.uTileFreq;
+      shader.uniforms.uTilePx = this._pixelUniforms.uTilePx;
+      shader.uniforms.uNormalStrength = this._pixelUniforms.uNormalStrength;
       this._shader = shader;
-      shader.vertexShader = 'varying vec3 vTWorld;\n' + shader.vertexShader.replace(
+
+      shader.vertexShader = 'varying vec3 vTWorld;\nvarying vec3 vTNormalW;\n' + shader.vertexShader.replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
-        vTWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;`
+        vTWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        vTNormalW = normalize((modelMatrix * vec4(objectNormal, 0.0)).xyz);`
       );
       shader.fragmentShader = `varying vec3 vTWorld;
+varying vec3 vTNormalW;
 uniform float uWet;
 uniform float uSnow;
 uniform float uDetail;
 uniform float uHexBlend;
+uniform float uPixelSkinActive;
+uniform sampler2D uPixelAtlasAlbedo;
+uniform sampler2D uPixelAtlasNR;
+uniform sampler2D uControlMap;
+uniform float uTileFreq;
+uniform float uTilePx;
+uniform float uNormalStrength;
 float tHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float tNoise(vec2 p) {
   vec2 i = floor(p), f = fract(p);
@@ -284,29 +329,140 @@ float tNoise(vec2 p) {
   return mix(mix(tHash(i), tHash(i + vec2(1.0, 0.0)), u.x),
              mix(tHash(i + vec2(0.0, 1.0)), tHash(i + vec2(1.0, 1.0)), u.x), u.y);
 }
+vec2 vsPixelAtlasUV(float slotIdx, vec2 worldXZ, float freq, float tilePx) {
+  vec2 f = fract(worldXZ * freq);
+  vec2 px = floor(f * tilePx) + 0.5;
+  float col = mod(slotIdx, 4.0);
+  float row = floor(slotIdx * 0.25);
+  return vec2((col * tilePx + px.x) / (4.0 * tilePx), (row * tilePx + px.y) / (2.0 * tilePx));
+}
 ` + shader.fragmentShader.replace(
-        '#include <color_fragment>',
-        `#ifdef USE_COLOR
-          vec3 baseTint = vColor.rgb;
-          float tintLum = dot(vColor.rgb, vec3(0.2126, 0.7152, 0.0722));
-          float hexTint = mix(0.80, 1.14, smoothstep(0.01, 0.36, tintLum));
-          diffuseColor.rgb *= mix(baseTint, vec3(hexTint), uHexBlend);
-        #endif`
-      ).replace(
         '#include <map_fragment>',
         `#include <map_fragment>
-        {
+        vec3 vsPxAlbedo = vec3(1.0);
+        vec3 vsPxNormal = vec3(0.5, 0.5, 1.0);
+        float vsPxRough = 0.85;
+        float vsPxSwamp = 0.0;
+        float vsPxDist = length(cameraPosition - vTWorld);
+        float vsPxDistFade = smoothstep(32.0, 115.0, vsPxDist);
+        if (uPixelSkinActive > 0.5) {
+          vec2 ctrlUV = clamp((vTWorld.xz + 600.0) / 1200.0, vec2(0.002), vec2(0.998));
+          vec4 ctrl = texture2D(uControlMap, ctrlUV);
+
+          float wRoad = smoothstep(0.08, 0.45, ctrl.r) * (1.0 - smoothstep(0.54, 0.68, ctrl.r));
+          float wCastle = smoothstep(0.56, 0.88, ctrl.r);
+
+          float wLeaf = smoothstep(0.32, 0.65, ctrl.g) * (1.0 - smoothstep(0.70, 0.82, ctrl.g));
+          float wMagic = smoothstep(0.68, 0.92, ctrl.g);
+
+          float wSand = smoothstep(0.08, 0.48, ctrl.b) * (1.0 - smoothstep(0.55, 0.68, ctrl.b));
+          float wSwamp = smoothstep(0.58, 0.88, ctrl.b);
+          vsPxSwamp = wSwamp;
+
+          float slope = 1.0 - clamp(vTNormalW.y, 0.0, 1.0);
+          float wRock = max(
+            smoothstep(0.08, 0.48, ctrl.a) * (1.0 - smoothstep(0.55, 0.68, ctrl.a)),
+            smoothstep(0.18, 0.42, slope)
+          );
+          float wSnow = smoothstep(0.56, 0.90, ctrl.a);
+
+          float wGrass = clamp(
+            1.0 - (wRoad * 1.15 + wCastle * 1.2 + wMagic * 0.9 + wLeaf * 0.85 + wSand * 1.0 + wSwamp * 0.95 + wRock * 1.1 + wSnow * 1.2),
+            0.02, 1.0
+          );
+          float w6 = max(wLeaf, wSwamp);
+
+          float top1W = wGrass; float top1S = 0.0;
+          float top2W = 0.0;    float top2S = 0.0;
+          if (wMagic > top1W) { top2W = top1W; top2S = top1S; top1W = wMagic; top1S = 1.0; } else if (wMagic > top2W) { top2W = wMagic; top2S = 1.0; }
+          if (wRoad > top1W) { top2W = top1W; top2S = top1S; top1W = wRoad; top1S = 2.0; } else if (wRoad > top2W) { top2W = wRoad; top2S = 2.0; }
+          if (wCastle > top1W) { top2W = top1W; top2S = top1S; top1W = wCastle; top1S = 3.0; } else if (wCastle > top2W) { top2W = wCastle; top2S = 3.0; }
+          if (wRock > top1W) { top2W = top1W; top2S = top1S; top1W = wRock; top1S = 4.0; } else if (wRock > top2W) { top2W = wRock; top2S = 4.0; }
+          if (wSand > top1W) { top2W = top1W; top2S = top1S; top1W = wSand; top1S = 5.0; } else if (wSand > top2W) { top2W = wSand; top2S = 5.0; }
+          if (w6 > top1W) { top2W = top1W; top2S = top1S; top1W = w6; top1S = 6.0; } else if (w6 > top2W) { top2W = w6; top2S = 6.0; }
+          if (wSnow > top1W) { top2W = top1W; top2S = top1S; top1W = wSnow; top1S = 7.0; } else if (wSnow > top2W) { top2W = wSnow; top2S = 7.0; }
+
+          vec2 uv1 = vsPixelAtlasUV(top1S, vTWorld.xz, uTileFreq, uTilePx);
+          vec3 alb1 = texture2D(uPixelAtlasAlbedo, uv1).rgb;
+          vec4 nr1 = texture2D(uPixelAtlasNR, uv1);
+          float mixT = top2W > 0.02 ? (top2W / max(top1W + top2W, 0.001)) : 0.0;
+          if (mixT > 0.02) {
+            vec2 uv2 = vsPixelAtlasUV(top2S, vTWorld.xz, uTileFreq, uTilePx);
+            alb1 = mix(alb1, texture2D(uPixelAtlasAlbedo, uv2).rgb, mixT);
+            nr1 = mix(nr1, texture2D(uPixelAtlasNR, uv2), mixT);
+          }
+          if (vsPxSwamp > 0.08) {
+            alb1 = mix(alb1, vec3(0.055, 0.145, 0.115), clamp(vsPxSwamp * 0.62, 0.0, 0.62));
+          }
+          vsPxAlbedo = alb1;
+          vsPxNormal = nr1.xyz;
+          vsPxRough = nr1.a;
+        }`
+      ).replace(
+        '#include <color_fragment>',
+        `if (uPixelSkinActive > 0.5) {
           vec2 sp = vTWorld.xz;
           float detail = clamp(uDetail, 0.0, 1.0);
-          float v = detail > 0.001
-            ? (tNoise(sp * 1.7) * 0.45 + tNoise(sp * 0.31) * 0.55 - 0.5) * 0.16 * detail
+          float macroV = detail > 0.001
+            ? (tNoise(sp * 0.19) * 0.6 + tNoise(sp * 0.045) * 0.4 - 0.5) * 0.14 * detail
             : 0.0;
-          diffuseColor.rgb *= (1.0 + v) * (1.0 - uWet * 0.3);
-          // Snow settles on flatter, higher ground first
+          float tintLum = 1.0;
+          #ifdef USE_COLOR
+            tintLum = mix(0.86, 1.08, smoothstep(0.02, 0.34, dot(vColor.rgb, vec3(0.2126, 0.7152, 0.0722))));
+          #endif
+          vec3 pxShaded = vsPxAlbedo * tintLum * (1.0 + macroV) * (1.0 - uWet * 0.28);
+          // Smoothly damp high-frequency texel contrast in far view without reverting to photo texture
+          float farLum = dot(pxShaded, vec3(0.2126, 0.7152, 0.0722));
+          vec3 farColor = mix(pxShaded, pxShaded * 0.88 + vec3(farLum * 0.12), vsPxDistFade * 0.55);
+          diffuseColor.rgb = mix(pxShaded, farColor, vsPxDistFade);
           if (uSnow > 0.001) {
             float cover = uSnow * smoothstep(-4.0, 14.0, vTWorld.y);
             if (detail > 0.001) cover *= 0.75 + 0.25 * tNoise(sp * 0.6);
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.92, 0.94, 0.98), clamp(cover, 0.0, 0.95));
+          }
+        } else {
+          #ifdef USE_COLOR
+            vec3 baseTint = vColor.rgb;
+            float tintLum = dot(vColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+            float hexTint = mix(0.80, 1.14, smoothstep(0.01, 0.36, tintLum));
+            diffuseColor.rgb *= mix(baseTint, vec3(hexTint), uHexBlend);
+          #endif
+          {
+            vec2 sp = vTWorld.xz;
+            float detail = clamp(uDetail, 0.0, 1.0);
+            float v = detail > 0.001
+              ? (tNoise(sp * 1.7) * 0.45 + tNoise(sp * 0.31) * 0.55 - 0.5) * 0.16 * detail
+              : 0.0;
+            diffuseColor.rgb *= (1.0 + v) * (1.0 - uWet * 0.3);
+            if (uSnow > 0.001) {
+              float cover = uSnow * smoothstep(-4.0, 14.0, vTWorld.y);
+              if (detail > 0.001) cover *= 0.75 + 0.25 * tNoise(sp * 0.6);
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.92, 0.94, 0.98), clamp(cover, 0.0, 0.95));
+            }
+          }
+        }`
+      ).replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+        if (uPixelSkinActive > 0.5) {
+          float swampGloss = mix(1.0, 0.44, vsPxSwamp);
+          roughnessFactor = clamp(mix(vsPxRough, 0.88, vsPxDistFade * 0.7) * swampGloss * (1.0 - uWet * 0.45), 0.14, 0.98);
+        }`
+      ).replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        if (uPixelSkinActive > 0.5) {
+          float nFade = 1.0 - smoothstep(26.0, 88.0, vsPxDist);
+          if (nFade > 0.01) {
+            vec3 wn = normalize(vTNormalW);
+            vec3 wT = cross(wn, vec3(0.0, 0.0, 1.0));
+            if (dot(wT, wT) < 0.001) wT = cross(vec3(1.0, 0.0, 0.0), wn);
+            wT = normalize(wT);
+            vec3 wB = normalize(cross(wT, wn));
+            vec3 tn = vsPxNormal * 2.0 - 1.0;
+            tn.xy *= uNormalStrength * nFade;
+            vec3 pWorldN = normalize(wn + wT * tn.x + wB * tn.y);
+            normal = normalize(mat3(viewMatrix) * pWorldN);
           }
         }`
       );
@@ -676,6 +832,52 @@ float tNoise(vec2 p) {
     }
     if (this._shader) this._shader.uniforms.uHexBlend.value = 0;
     if (this.pathRibbon) this.pathRibbon.visible = true;
+  }
+
+  /** Enable seeded procedural Brand-Kit pixel-art PBR terrain shading. */
+  setProceduralPixelSkin({
+    albedoTex,
+    normalRoughTex,
+    controlTex,
+    tileSize = 64,
+    tileMeters = 6.0,
+    normalStrength = 1.05,
+  } = {}) {
+    if (!albedoTex || !normalRoughTex || !controlTex) {
+      this.clearProceduralPixelSkin();
+      return;
+    }
+    this.pixelSkinEnabled = true;
+    this.hexSkinEnabled = false;
+    this._pixelUniforms.uPixelSkinActive.value = 1;
+    this._pixelUniforms.uPixelAtlasAlbedo.value = albedoTex;
+    this._pixelUniforms.uPixelAtlasNR.value = normalRoughTex;
+    this._pixelUniforms.uControlMap.value = controlTex;
+    this._pixelUniforms.uTileFreq.value = 1 / Math.max(1.5, tileMeters);
+    this._pixelUniforms.uTilePx.value = tileSize;
+    this._pixelUniforms.uNormalStrength.value = normalStrength;
+    if (this.pathRibbon) this.pathRibbon.visible = false;
+  }
+
+  setProceduralPixelParams({ tileMeters, tileSize, normalStrength } = {}) {
+    if (tileMeters !== undefined) {
+      this._pixelUniforms.uTileFreq.value = 1 / Math.max(1.5, tileMeters);
+    }
+    if (tileSize !== undefined) {
+      this._pixelUniforms.uTilePx.value = tileSize;
+    }
+    if (normalStrength !== undefined) {
+      this._pixelUniforms.uNormalStrength.value = normalStrength;
+    }
+  }
+
+  clearProceduralPixelSkin() {
+    this.pixelSkinEnabled = false;
+    this._pixelUniforms.uPixelSkinActive.value = 0;
+    this._pixelUniforms.uPixelAtlasAlbedo.value = this._fallbackWhiteTex;
+    this._pixelUniforms.uPixelAtlasNR.value = this._fallbackNRTex;
+    this._pixelUniforms.uControlMap.value = this._fallbackZeroTex;
+    if (this.pathRibbon && !this.hexSkinEnabled) this.pathRibbon.visible = true;
   }
 
   // Draped dirt ribbon following all PATH_SEGMENTS in the network

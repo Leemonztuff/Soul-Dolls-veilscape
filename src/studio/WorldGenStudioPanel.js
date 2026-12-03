@@ -1,4 +1,4 @@
-import { terrainHeight, WATER_LEVEL, biomeAt, flowAt, erosionAt } from '../world/Terrain.js';
+import { terrainHeight, WATER_LEVEL, DEFAULT_TERRAIN_SEED, biomeAt, flowAt, erosionAt } from '../world/Terrain.js';
 import { ecosystemAt } from '../world/Ecosystem.js';
 import { fbm2D } from '../util/noise.js';
 import { VILLAGE, RUINS } from '../world/Settlements.js';
@@ -6,40 +6,39 @@ import { MOONSTONE_SANCTUARY, SUNKEN_WATCHTOWER, HERMIT_OVERLOOK } from '../worl
 import { CAVERN } from '../world/Cavern.js';
 import { BOSS_ARENA } from '../combat/Boss.js';
 import { BIOME_MAGICAL, BIOME_SWAMP } from '../world/Biomes.js';
-import { classifyHex } from '../world/HexTerrainMap.js';
-import { hexCorners, hexesInBounds } from '../world/HexGrid.js';
-import { WESNOTH_FAMILIES } from '../world/wesnothTiles.js';
+import { previewBrandPixelColor } from '../world/ProceduralTerrainSkin.js';
+import { PIXEL_BIOME_RAMPS } from '../world/PixelArtPalette.js';
+import { setCastlePixelTextures } from '../world/Castle.js';
 
 // Herramienta de visualización de datos y editor de reglas de generación procedimental.
 // Muestra un mapa de calor interactivo en tiempo real con elevaciones, biomas,
-// densidad de vegetación y puntos de interés (POIs), permitiendo ajustar y re-sembrar el mundo.
+// densidad de vegetación y tiles Pixel Art PBR generados por semilla.
 
 export class WorldGenStudioPanel {
-  constructor(container, world, onToast = null) {
+  constructor(container, world, onToast = null, engine = null) {
     this.container = container;
     this.world = world;
     this.onToast = onToast;
+    this.engine = engine;
     this.open = false;
     this.onApply = null;
 
     // Reglas de generación editables
     this.rules = {
-      seed: 31337,
-      elevationScale: 0.005,
-      octaves: 3,
+      seed: world?.terrain?.seed ?? DEFAULT_TERRAIN_SEED,
+      elevationScale: 0.004,
+      octaves: 5,
       vegDensity: 1.0,
       waterLevel: WATER_LEVEL,
       biomeThreshold: 0.5,
     };
 
-    this.activeLayer = 'biome'; // biome | elevation | vegetation | pois | hex
-    this.hex = {
-      size: 24,
-      resolution: 2048,
-      twoSided: false,
-      style: 'long',
+    this.activeLayer = 'biome'; // biome | elevation | vegetation | pois | flow | ecosystem | streaming | pixel
+    this.pixel = {
+      tileSize: 64,
+      tileMeters: 6.0,
+      normalStrength: 1.05,
     };
-    this._hexCache = null;
     this._buildDOM();
   }
 
@@ -50,7 +49,7 @@ export class WorldGenStudioPanel {
       el.style.display = this.open ? 'flex' : 'none';
       if (this.open) {
         this._updateStats();
-        this._refreshHexControls();
+        this._refreshPixelControls();
         this.redraw();
       }
     }
@@ -215,7 +214,7 @@ export class WorldGenStudioPanel {
               <button class="wgs-btn" data-layer="flow">Flujo / Erosión</button>
               <button class="wgs-btn" data-layer="ecosystem">Ecosistema</button>
               <button class="wgs-btn" data-layer="streaming">Chunks</button>
-              <button class="wgs-btn" data-layer="hex">Hex Wesnoth</button>
+              <button class="wgs-btn" data-layer="pixel">Pixel PBR</button>
             </div>
           </div>
           <div>
@@ -227,24 +226,28 @@ export class WorldGenStudioPanel {
           <div>
             <div class="wgs-section-title">Reglas de Generación</div>
             <div class="wgs-control-group" style="margin-bottom:12px;">
-              <label><span>Semilla (Seed)</span><span id="wgs-val-seed">31337</span></label>
-              <input type="number" id="wgs-seed" value="31337">
+              <label><span>Semilla (Seed)</span><span id="wgs-val-seed">${this.rules.seed}</span></label>
+              <input type="number" id="wgs-seed" value="${this.rules.seed}">
             </div>
             <div class="wgs-control-group" style="margin-bottom:12px;">
-              <label><span>Escala de Elevación (Frequency)</span><span id="wgs-val-scale">0.005</span></label>
-              <input type="range" id="wgs-scale" min="0.001" max="0.015" step="0.0005" value="0.005">
+              <label><span>Escala de Elevación (Frequency)</span><span id="wgs-val-scale">${this.rules.elevationScale.toFixed(4)}</span></label>
+              <input type="range" id="wgs-scale" min="0.001" max="0.015" step="0.0005" value="${this.rules.elevationScale}">
             </div>
             <div class="wgs-control-group" style="margin-bottom:12px;">
-              <label><span>Octavas de Ruido (Octaves)</span><span id="wgs-val-oct">3</span></label>
-              <input type="range" id="wgs-oct" min="1" max="5" step="1" value="3">
+              <label><span>Octavas de Ruido (Octaves)</span><span id="wgs-val-oct">${this.rules.octaves}</span></label>
+              <input type="range" id="wgs-oct" min="1" max="6" step="1" value="${this.rules.octaves}">
             </div>
             <div class="wgs-control-group" style="margin-bottom:12px;">
               <label><span>Densidad de Vegetación</span><span id="wgs-val-veg">1.0x</span></label>
               <input type="range" id="wgs-veg" min="0.2" max="2.5" step="0.1" value="1.0">
             </div>
             <div class="wgs-control-group" style="margin-bottom:12px;">
-              <label><span>Nivel del Agua</span><span id="wgs-val-water">4.0m</span></label>
-              <input type="range" id="wgs-water" min="0" max="10" step="0.5" value="4">
+              <label><span>Nivel del Agua</span><span id="wgs-val-water">${this.rules.waterLevel.toFixed(1)}m</span></label>
+              <input type="range" id="wgs-water" min="-6" max="8" step="0.5" value="${this.rules.waterLevel}">
+            </div>
+            <div class="wgs-control-group" style="margin-bottom:12px;">
+              <label><span>Umbral Bioma Arcano</span><span id="wgs-val-biome">0.50</span></label>
+              <input type="range" id="wgs-biome" min="0.2" max="0.85" step="0.05" value="0.5">
             </div>
           </div>
           <div class="wgs-btn-row">
@@ -252,37 +255,28 @@ export class WorldGenStudioPanel {
             <button class="wgs-btn primary" id="wgs-apply-btn">Aplicar Reglas</button>
           </div>
           <div>
-            <div class="wgs-section-title">Skin Hex (Wesnoth)</div>
+            <div class="wgs-section-title">Pixel Art PBR (Brand Kit + SSAO)</div>
             <div class="wgs-control-group" style="margin-bottom:12px;">
-              <label><span>Tamaño de hex</span><span id="wgs-val-hex-size">24 u</span></label>
-              <input type="range" id="wgs-hex-size" min="12" max="48" step="4" value="24">
-            </div>
-            <div class="wgs-control-group" style="margin-bottom:12px;">
-              <label><span>Estilo de transición</span></label>
-              <select id="wgs-hex-style" style="background:#131b29;border:1px solid rgba(190,210,235,0.25);color:#fff;padding:6px 10px;border-radius:6px;font-size:13px;width:100%;">
-                <option value="long">Largo (bordes suaves)</option>
-                <option value="medium">Medio</option>
-                <option value="abrupt">Abrupto</option>
+              <label><span>Resolución por Tile</span></label>
+              <select id="wgs-pixel-size" style="background:#131b29;border:1px solid rgba(190,210,235,0.25);color:#fff;padding:6px 10px;border-radius:6px;font-size:13px;width:100%;">
+                <option value="64" selected>64×64 (Pixel Art Nítido)</option>
+                <option value="128">128×128 (Micro-detalle)</option>
               </select>
             </div>
             <div class="wgs-control-group" style="margin-bottom:12px;">
-              <label><span>Caras de transición</span></label>
-              <select id="wgs-hex-sides" style="background:#131b29;border:1px solid rgba(190,210,235,0.25);color:#fff;padding:6px 10px;border-radius:6px;font-size:13px;width:100%;">
-                <option value="one">Una cara (más limpio)</option>
-                <option value="two">Dos caras (más Wesnoth)</option>
-              </select>
+              <label><span>Escala del Tile en Mundo</span><span id="wgs-val-pixel-meters">6.0 m</span></label>
+              <input type="range" id="wgs-pixel-meters" min="3" max="12" step="0.5" value="6.0">
             </div>
             <div class="wgs-control-group" style="margin-bottom:12px;">
-              <label><span>Resolución de textura</span></label>
-              <select id="wgs-hex-resolution" style="background:#131b29;border:1px solid rgba(190,210,235,0.25);color:#fff;padding:6px 10px;border-radius:6px;font-size:13px;width:100%;">
-                <option value="1024">1024² (móvil)</option>
-                <option value="2048" selected>2048² (equilibrado)</option>
-                <option value="4096">4096² (inspección)</option>
-              </select>
+              <label><span>Relieve Normal Map</span><span id="wgs-val-pixel-normal">1.05</span></label>
+              <input type="range" id="wgs-pixel-normal" min="0" max="1.8" step="0.05" value="1.05">
             </div>
             <div class="wgs-btn-row">
-              <button class="wgs-btn" id="wgs-hex-toggle">Desactivar skin</button>
-              <button class="wgs-btn primary" id="wgs-hex-rebake">Rehacer textura</button>
+              <button class="wgs-btn" id="wgs-ssao-toggle">SSAO: Auto</button>
+              <button class="wgs-btn" id="wgs-pixel-toggle">Desactivar PBR</button>
+            </div>
+            <div class="wgs-btn-row">
+              <button class="wgs-btn primary" id="wgs-pixel-rebake">Regenerar Tiles PBR</button>
             </div>
           </div>
         </div>
@@ -322,15 +316,15 @@ export class WorldGenStudioPanel {
       };
     });
 
-    // Inputs
     const seedIn = el.querySelector('#wgs-seed');
     const scaleIn = el.querySelector('#wgs-scale');
     const octIn = el.querySelector('#wgs-oct');
     const vegIn = el.querySelector('#wgs-veg');
     const waterIn = el.querySelector('#wgs-water');
+    const biomeIn = el.querySelector('#wgs-biome');
 
     seedIn.oninput = (e) => {
-      this.rules.seed = parseInt(e.target.value) || 31337;
+      this.rules.seed = parseInt(e.target.value, 10) || DEFAULT_TERRAIN_SEED;
       el.querySelector('#wgs-val-seed').textContent = this.rules.seed;
       this.redraw();
     };
@@ -340,7 +334,7 @@ export class WorldGenStudioPanel {
       this.redraw();
     };
     octIn.oninput = (e) => {
-      this.rules.octaves = parseInt(e.target.value);
+      this.rules.octaves = parseInt(e.target.value, 10);
       el.querySelector('#wgs-val-oct').textContent = this.rules.octaves;
       this.redraw();
     };
@@ -354,168 +348,154 @@ export class WorldGenStudioPanel {
       el.querySelector('#wgs-val-water').textContent = this.rules.waterLevel.toFixed(1) + 'm';
       this.redraw();
     };
-
-    const hexSizeIn = el.querySelector('#wgs-hex-size');
-    const hexStyleIn = el.querySelector('#wgs-hex-style');
-    const hexSidesIn = el.querySelector('#wgs-hex-sides');
-    const hexResolutionIn = el.querySelector('#wgs-hex-resolution');
-
-    hexSizeIn.oninput = (e) => {
-      this.hex.size = parseInt(e.target.value, 10) || 24;
-      el.querySelector('#wgs-val-hex-size').textContent = `${this.hex.size} u`;
-      this._hexCache = null;
-      if (this.activeLayer === 'hex') this.redraw();
-    };
-    hexStyleIn.onchange = (e) => {
-      this.hex.style = e.target.value;
-    };
-    hexSidesIn.onchange = (e) => {
-      this.hex.twoSided = e.target.value === 'two';
-    };
-    hexResolutionIn.onchange = (e) => {
-      this.hex.resolution = parseInt(e.target.value, 10) || 2048;
+    biomeIn.oninput = (e) => {
+      this.rules.biomeThreshold = parseFloat(e.target.value);
+      el.querySelector('#wgs-val-biome').textContent = this.rules.biomeThreshold.toFixed(2);
+      this.redraw();
     };
 
-    el.querySelector('#wgs-hex-toggle').onclick = async () => {
-      const skin = this.world?.hexSkin;
+    const pixelSizeIn = el.querySelector('#wgs-pixel-size');
+    const pixelMetersIn = el.querySelector('#wgs-pixel-meters');
+    const pixelNormalIn = el.querySelector('#wgs-pixel-normal');
+
+    pixelSizeIn.onchange = (e) => {
+      this.pixel.tileSize = parseInt(e.target.value, 10) || 64;
+    };
+    pixelMetersIn.oninput = (e) => {
+      this.pixel.tileMeters = parseFloat(e.target.value) || 6.0;
+      el.querySelector('#wgs-val-pixel-meters').textContent = `${this.pixel.tileMeters.toFixed(1)} m`;
+      this.world?.pixelSkin?.setTileScale(this.pixel.tileMeters);
+      this._updateStats();
+    };
+    pixelNormalIn.oninput = (e) => {
+      this.pixel.normalStrength = parseFloat(e.target.value);
+      el.querySelector('#wgs-val-pixel-normal').textContent = this.pixel.normalStrength.toFixed(2);
+      this.world?.pixelSkin?.setNormalStrength(this.pixel.normalStrength);
+      this._updateStats();
+    };
+
+    el.querySelector('#wgs-ssao-toggle').onclick = () => {
+      if (!this.engine?.ssaoPass) {
+        this.onToast?.('SSAO no disponible en este dispositivo');
+        return;
+      }
+      const next = !this.engine.ssaoEnabled;
+      this.engine.setSSAO(next);
+      this._refreshPixelControls();
+      this._updateStats();
+      this.onToast?.(next ? 'SSAO activado' : 'SSAO desactivado');
+    };
+
+    el.querySelector('#wgs-pixel-toggle').onclick = () => {
+      const skin = this.world?.pixelSkin;
       if (!skin) {
-        this.onToast?.('La skin hex no está disponible en este mundo');
+        this.onToast?.('La skin Pixel Art PBR no está disponible');
         return;
       }
       if (skin.enabled) {
         skin.disable();
-        this.onToast?.('Skin hex desactivada; terreno original restaurado');
+        this.onToast?.('Skin Pixel Art desactivada');
       } else {
-        this.onToast?.('Generando textura hex…');
-        try {
-          await skin.enable(this._hexOptions());
-          this.onToast?.('Skin hex activada');
-        } catch (err) {
-          this.onToast?.(`No se pudo activar la skin hex: ${err?.message ?? err}`);
-        }
+        const res = skin.enable(this._pixelOptions());
+        this.onToast?.(`Skin Pixel Art PBR activa (${res.stats.vramKB} KB VRAM)`);
       }
-      this._refreshHexControls();
+      this._refreshPixelControls();
       this._updateStats();
     };
 
-    el.querySelector('#wgs-hex-rebake').onclick = async () => {
-      const skin = this.world?.hexSkin;
+    el.querySelector('#wgs-pixel-rebake').onclick = () => {
+      const skin = this.world?.pixelSkin;
       if (!skin) {
-        this.onToast?.('La skin hex no está disponible en este mundo');
+        this.onToast?.('La skin Pixel Art PBR no está disponible');
         return;
       }
-      this.onToast?.('Rehaciendo textura hex…');
-      try {
-        const result = await skin.rebake(this._hexOptions());
-        if (result) {
-          this.onToast?.(
-            `Textura hex ${result.stats.resolution}²: ${result.stats.hexCount} hexes, ` +
-            `${result.stats.transitionCount} transiciones, ${result.stats.uniqueTiles} tiles`,
-          );
-        } else {
-          this.onToast?.('Rebake cancelado');
-        }
-      } catch (err) {
-        this.onToast?.(`No se pudo rehacer la textura hex: ${err?.message ?? err}`);
-      }
-      this._refreshHexControls();
+      const opts = this._pixelOptions();
+      const res = skin.rebake(opts);
+      setCastlePixelTextures({
+        seed: opts.seed + 1326,
+        tileSize: opts.tileSize,
+        normalStrength: opts.normalStrength,
+      });
+      this._refreshPixelControls();
       this._updateStats();
+      if (res) {
+        this.onToast?.(
+          `Tiles Pixel PBR (${res.stats.tileSize}² · semilla ${res.stats.seed}): ${res.stats.vramKB} KB VRAM`,
+        );
+      }
     };
 
-    this._refreshHexControls();
+    this._refreshPixelControls();
 
     el.querySelector('#wgs-apply-btn').onclick = () => {
-      this.onApply?.(this.rules);
-      this.onToast?.('Reglas de generación procedimental aplicadas al mundo');
+      this.onApply?.({
+        ...this.rules,
+        tileSize: this.pixel.tileSize,
+        tileMeters: this.pixel.tileMeters,
+        normalStrength: this.pixel.normalStrength,
+      });
+      this.onToast?.('Reglas procedimentales y tiles Pixel PBR aplicados');
       this.toggle(false);
     };
 
     el.querySelector('#wgs-reset-btn').onclick = () => {
       this.rules = {
-        seed: 31337,
-        elevationScale: 0.005,
-        octaves: 3,
+        seed: DEFAULT_TERRAIN_SEED,
+        elevationScale: 0.004,
+        octaves: 5,
         vegDensity: 1.0,
-        waterLevel: 4.0,
+        waterLevel: WATER_LEVEL,
         biomeThreshold: 0.5,
       };
+      this.pixel = { tileSize: 64, tileMeters: 6.0, normalStrength: 1.05 };
       seedIn.value = this.rules.seed;
       scaleIn.value = this.rules.elevationScale;
       octIn.value = this.rules.octaves;
       vegIn.value = this.rules.vegDensity;
       waterIn.value = this.rules.waterLevel;
+      biomeIn.value = this.rules.biomeThreshold;
+      pixelSizeIn.value = String(this.pixel.tileSize);
+      pixelMetersIn.value = this.pixel.tileMeters;
+      pixelNormalIn.value = this.pixel.normalStrength;
       el.querySelector('#wgs-val-seed').textContent = this.rules.seed;
-      el.querySelector('#wgs-val-scale').textContent = this.rules.elevationScale;
+      el.querySelector('#wgs-val-scale').textContent = this.rules.elevationScale.toFixed(4);
       el.querySelector('#wgs-val-oct').textContent = this.rules.octaves;
       el.querySelector('#wgs-val-veg').textContent = '1.0x';
-      el.querySelector('#wgs-val-water').textContent = '4.0m';
+      el.querySelector('#wgs-val-water').textContent = `${this.rules.waterLevel.toFixed(1)}m`;
+      el.querySelector('#wgs-val-biome').textContent = '0.50';
+      el.querySelector('#wgs-val-pixel-meters').textContent = '6.0 m';
+      el.querySelector('#wgs-val-pixel-normal').textContent = '1.05';
       this.redraw();
     };
   }
 
-  _hexOptions() {
-    const style = this.hex.style;
-    const styleOverrides = {
-      green: style,
-      dry: style,
-      semiDry: style,
-      leafLitter: 'long',
-    };
+  _pixelOptions() {
     return {
-      seed: this.world?.terrain?.seed ?? 11,
-      size: this.hex.size,
-      resolution: this.hex.resolution,
-      twoSided: this.hex.twoSided,
-      styleOverrides,
+      seed: this.rules.seed,
+      tileSize: this.pixel.tileSize,
+      tileMeters: this.pixel.tileMeters,
+      normalStrength: this.pixel.normalStrength,
+      worldOptions: {
+        elevationScale: this.rules.elevationScale,
+        octaves: this.rules.octaves,
+        waterLevel: this.rules.waterLevel,
+        biomeThreshold: this.rules.biomeThreshold,
+      },
     };
   }
 
-  _refreshHexControls() {
-    const btn = document.getElementById('wgs-hex-toggle');
-    if (!btn) return;
-    const skin = this.world?.hexSkin;
-    btn.textContent = skin && (skin.enabled || skin.texture) ? 'Desactivar skin' : 'Activar skin';
-  }
-
-  _hexPreviewData(worldExtent) {
-    const seed = this.world?.terrain?.seed ?? 11;
-    const size = this.hex.size;
-    if (this._hexCache?.seed === seed && this._hexCache?.size === size) {
-      return this._hexCache;
+  _refreshPixelControls() {
+    const toggleBtn = document.getElementById('wgs-pixel-toggle');
+    if (toggleBtn) {
+      const skin = this.world?.pixelSkin;
+      toggleBtn.textContent = skin && skin.enabled ? 'Desactivar PBR' : 'Activar PBR';
     }
-    const hexes = [];
-    const familyCounts = {};
-    for (const { col, row } of hexesInBounds({ size, worldSize: worldExtent })) {
-      const hex = classifyHex(col, row, { size, seed });
-      hexes.push(hex);
-      familyCounts[hex.family] = (familyCounts[hex.family] ?? 0) + 1;
+    const ssaoBtn = document.getElementById('wgs-ssao-toggle');
+    if (ssaoBtn) {
+      const active = this.engine?.ssaoEnabled;
+      ssaoBtn.textContent = active ? 'SSAO: Activo' : 'SSAO: Inactivo';
+      ssaoBtn.classList.toggle('active', Boolean(active));
     }
-    this._hexCache = { seed, size, worldExtent, hexes, familyCounts };
-    return this._hexCache;
-  }
-
-  _drawHexLayer(ctx, size, worldExtent) {
-    const data = this._hexPreviewData(worldExtent);
-    const scale = size / worldExtent;
-    const half = worldExtent / 2;
-    ctx.save();
-    ctx.lineWidth = 0.6;
-    ctx.strokeStyle = 'rgba(0, 0, 0, 0.22)';
-    for (const hex of data.hexes) {
-      const corners = hexCorners(hex.col, hex.row, hex.size ?? data.size);
-      ctx.beginPath();
-      for (let i = 0; i < corners.length; i++) {
-        const px = (corners[i].x + half) * scale;
-        const py = (corners[i].z + half) * scale;
-        if (i === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
-      }
-      ctx.closePath();
-      ctx.fillStyle = WESNOTH_FAMILIES[hex.family]?.color ?? '#4a5568';
-      ctx.fill();
-      ctx.stroke();
-    }
-    ctx.restore();
   }
 
   _drawPois(ctx, size, worldExtent) {
@@ -561,17 +541,18 @@ export class WorldGenStudioPanel {
       const lods = (stats.lods ?? []).map((n, i) => `L${i}:${n}`).join(' ');
       return `${stats.loadedChunks}/${stats.totalChunks} chunks · ${lods}`;
     };
-    const hexStats = this.world?.hexSkin?.stats ?? this._hexCache;
-    const hexLine = hexStats
-      ? `${hexStats.hexCount} hexes · ${hexStats.uniqueTiles ?? '—'} tiles · ${hexStats.resolution ? `${hexStats.resolution}²` : `${this.hex.size} u`}`
-      : `pendiente · ${this.hex.size} u · ${this.hex.resolution}²`;
+    const pbrStats = this.world?.pixelSkin?.stats;
+    const pbrLine = pbrStats
+      ? `${pbrStats.tileSize}² atlas · ${pbrStats.tileMeters}m/tile · ${pbrStats.vramKB} KB VRAM`
+      : `desactivado · ${this.pixel.tileSize}²`;
+    const ssaoLine = this.engine?.ssaoEnabled ? 'Activo (1/2 res)' : 'Inactivo';
     el.innerHTML = `
       <div><strong style="color:#ffd27a;">Terreno</strong> ${vein(terrain)}</div>
       <div><strong style="color:#ffd27a;">Vegetación</strong> ${vein(vegetation)}</div>
-      <div><strong style="color:#ffd27a;">Erosión</strong> flujo D8 · 4 iteraciones · delta máx. ${'-18 m'}</div>
-      <div><strong style="color:#ffd27a;">Ecosistema</strong> humedad · temperatura · pendiente · Poisson</div>
+      <div><strong style="color:#ffd27a;">Erosión</strong> flujo D8 · 4 iteraciones · delta máx. -18 m</div>
+      <div><strong style="color:#ffd27a;">Pixel PBR</strong> ${pbrLine}</div>
+      <div><strong style="color:#ffd27a;">SSAO</strong> ${ssaoLine} · Normal ${this.pixel.normalStrength.toFixed(2)}</div>
       <div><strong style="color:#ffd27a;">Enemigos</strong> ${this.world?.enemySpawns?.length ?? 0} campamentos ecológicos</div>
-      <div><strong style="color:#ffd27a;">Hex</strong> ${hexLine}</div>
     `;
   }
 
@@ -634,11 +615,21 @@ export class WorldGenStudioPanel {
         <div class="wgs-legend-item"><div class="wgs-legend-color" style="background:#1f4f74;"></div>Chunk cargado (L1/L2)</div>
         <div class="wgs-legend-item"><div class="wgs-legend-color" style="background:#1a2230;"></div>Chunk descargado</div>
       `;
-    } else if (this.activeLayer === 'hex') {
-      const keys = ['green', 'leafLitter', 'semiDry', 'dry', 'hills', 'snow', 'swamp', 'ocean', 'beach', 'road', 'desert'];
+    } else if (this.activeLayer === 'pixel') {
+      const items = [
+        ['grass', 'Pradera'],
+        ['magical', 'Musgo Arcano'],
+        ['leafLitter', 'Bosque / Hojarasca'],
+        ['swamp', 'Pantano Turquesa'],
+        ['road', 'Calzada Dorada'],
+        ['castleCourtyard', 'Patio Real'],
+        ['sand', 'Arena Ribera'],
+        ['rock', 'Roca Púrpura'],
+        ['snow', 'Nieve Marfil'],
+      ];
       box.innerHTML = `
-        <div style="font-weight:700; margin-bottom:2px; color:#f2e5c6;">Familias Hex Wesnoth</div>
-        ${keys.map((key) => `<div class="wgs-legend-item"><div class="wgs-legend-color" style="background:${WESNOTH_FAMILIES[key].color};"></div>${WESNOTH_FAMILIES[key].label}</div>`).join('')}
+        <div style="font-weight:700; margin-bottom:2px; color:#f2e5c6;">Paleta Brand Kit (Pixel PBR)</div>
+        ${items.map(([k, label]) => `<div class="wgs-legend-item"><div class="wgs-legend-color" style="background:${PIXEL_BIOME_RAMPS[k].preview};"></div>${label}</div>`).join('')}
       `;
     }
   }
@@ -686,11 +677,21 @@ export class WorldGenStudioPanel {
     const data = imgData.data;
 
     const worldExtent = 1200; // actual world size
-    if (this.activeLayer === 'hex') {
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.fillStyle = '#0a0f16';
-      ctx.fillRect(0, 0, size, size);
-      this._drawHexLayer(ctx, size, worldExtent);
+    if (this.activeLayer === 'pixel') {
+      const step = 4;
+      for (let py = 0; py < size; py += step) {
+        const z = ((py + step * 0.5) / size - 0.5) * worldExtent;
+        for (let px = 0; px < size; px += step) {
+          const x = ((px + step * 0.5) / size - 0.5) * worldExtent;
+          const hexColor = previewBrandPixelColor(x, z, this.rules.seed, {
+            elevationScale: this.rules.elevationScale,
+            octaves: this.rules.octaves,
+            waterLevel: this.rules.waterLevel,
+          });
+          ctx.fillStyle = hexColor;
+          ctx.fillRect(px, py, step, step);
+        }
+      }
       this._drawPois(ctx, size, worldExtent);
       this._updateStats();
       return;

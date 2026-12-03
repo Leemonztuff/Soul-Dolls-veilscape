@@ -19,7 +19,7 @@ import { RiggedModelAdapter } from './RiggedModelAdapter.js';
 // normalizar escala/pivote/orientación, auto-riggear mallas estáticas,
 // ajustar marcas/huesos, previsualizar animaciones y reemplazar modelos en vivo.
 
-const DEMO_ASSET_URL = './assets/model-base-rigged.glb';
+const DEMO_ASSET_URL = './assets/3d/characters/model-base-rigged.glb';
 
 export class ModelStudioPanel {
   constructor(container, modelStore, input, onToast = null) {

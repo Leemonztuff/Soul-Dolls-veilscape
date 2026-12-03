@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { SSAOPass } from 'three/addons/postprocessing/SSAOPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { JFAOutlinePass } from './JFAOutlinePass.js';
@@ -53,6 +54,38 @@ export class Engine {
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     const initBuf = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    this._ssaoScale = 0.5;
+    this._ssaoUserOverride = null;
+    this.ssaoPass = new SSAOPass(
+      this.scene,
+      this.camera,
+      Math.max(1, Math.floor(initBuf.width * this._ssaoScale)),
+      Math.max(1, Math.floor(initBuf.height * this._ssaoScale)),
+      16,
+    );
+    this.ssaoPass.kernelRadius = 2.0;
+    this.ssaoPass.minDistance = 0.0012;
+    this.ssaoPass.maxDistance = 0.065;
+    this.ssaoPass.enabled = this.usePostProcessing && !this.mobileMode;
+    {
+      const hasSkipSSAO = (obj) => {
+        for (let cur = obj; cur; cur = cur.parent) {
+          if (cur.userData?.skipSSAO) return true;
+        }
+        return false;
+      };
+      const origOverrideVis = this.ssaoPass._overrideVisibility.bind(this.ssaoPass);
+      this.ssaoPass._overrideVisibility = () => {
+        origOverrideVis();
+        this.scene.traverse((obj) => {
+          if (obj.isMesh && obj.visible && hasSkipSSAO(obj)) {
+            obj.visible = false;
+            this.ssaoPass._visibilityCache.push(obj);
+          }
+        });
+      };
+    }
+    this.composer.addPass(this.ssaoPass);
     this.outlinePass = new JFAOutlinePass(this.scene, this.camera, initBuf.width, initBuf.height, {
       outlineColor: 0x161121,
       thickness: 2.15,
@@ -94,6 +127,10 @@ export class Engine {
     if (!this.usePostProcessing) return;
     const s = this.renderer.getDrawingBufferSize(new THREE.Vector2());
     this.composer.setSize(s.width, s.height);
+    this.ssaoPass?.setSize(
+      Math.max(1, Math.floor(s.width * this._ssaoScale)),
+      Math.max(1, Math.floor(s.height * this._ssaoScale)),
+    );
     this.outlinePass?.setPixelRatio?.(this.renderer.getPixelRatio());
     this.outlinePass?.setSize(s.width, s.height);
     this.bloom.setSize(
@@ -102,10 +139,28 @@ export class Engine {
     );
   }
 
+  get ssaoEnabled() {
+    return Boolean(this.ssaoPass?.enabled);
+  }
+
+  setSSAO(enabled) {
+    this._ssaoUserOverride = Boolean(enabled);
+    if (this.ssaoPass) {
+      this.ssaoPass.enabled = Boolean(enabled && this.usePostProcessing && !this.isSoftwareGl);
+    }
+  }
+
+  applyTierSSAO(tierAllowed) {
+    if (!this.ssaoPass) return;
+    const want = this._ssaoUserOverride !== null ? this._ssaoUserOverride : Boolean(tierAllowed);
+    this.ssaoPass.enabled = Boolean(want && this.usePostProcessing && !this.isSoftwareGl);
+  }
+
   setPostProcessing(enabled) {
     const want = Boolean(enabled && !this.isSoftwareGl);
     if (this.usePostProcessing === want) return;
     this.usePostProcessing = want;
+    if (this.ssaoPass && !want) this.ssaoPass.enabled = false;
     if (want) this._resizeTargets();
   }
 
@@ -135,8 +190,15 @@ export class Engine {
   }
 
   renderFrame() {
-    if (this.usePostProcessing) this.composer.render();
-    else this.renderer.render(this.scene, this.camera);
+    if (this.usePostProcessing) {
+      if (this.ssaoPass?.enabled) {
+        this.ssaoPass.ssaoMaterial.uniforms.cameraProjectionMatrix.value.copy(this.camera.projectionMatrix);
+        this.ssaoPass.ssaoMaterial.uniforms.cameraInverseProjectionMatrix.value.copy(this.camera.projectionMatrixInverse);
+      }
+      this.composer.render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
   }
 
   start() {

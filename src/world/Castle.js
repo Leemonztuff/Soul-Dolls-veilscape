@@ -4,18 +4,132 @@ import { makeRng } from '../util/noise.js';
 import { mergeStatics } from '../util/mergeStatics.js';
 import { OPTIMIZED } from '../util/perfFlags.js';
 import { applyRampToonShader } from '../core/ToonShaders.js';
+import { generateCastlePixelPBRTextures } from './CastleTextures.js';
 
 // The Academy of Veilspire: keep cluster with corner turrets and spire,
 // curtain-wall ring with a south gatehouse, great hall, astronomy tower,
 // banners, framed windows, courtyard lamps. Exposes collision primitives.
 
-// Stone materials get world-space noise so large surfaces never read flat.
-function addStoneDetail(mat, scale = 0.35, amount = 0.16) {
+const FALLBACK_WHITE_TEX = (() => {
+  const tex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1, THREE.RGBAFormat);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+})();
+
+const FALLBACK_NR_TEX = (() => {
+  const tex = new THREE.DataTexture(new Uint8Array([128, 128, 255, 220]), 1, 1, THREE.RGBAFormat);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+})();
+
+const wallTexState = {
+  albedo: { value: FALLBACK_WHITE_TEX },
+  nr: { value: FALLBACK_NR_TEX },
+  mix: { value: 0 },
+  tilePx: { value: 64 },
+  normalStrength: { value: 1.0 },
+};
+
+const courtyardTexState = {
+  albedo: { value: FALLBACK_WHITE_TEX },
+  nr: { value: FALLBACK_NR_TEX },
+  mix: { value: 0 },
+  tilePx: { value: 64 },
+  normalStrength: { value: 1.0 },
+};
+
+const woodTexState = {
+  albedo: { value: FALLBACK_WHITE_TEX },
+  nr: { value: FALLBACK_NR_TEX },
+  mix: { value: 0 },
+  tilePx: { value: 64 },
+  normalStrength: { value: 0.9 },
+};
+
+let _castlePbrBundle = null;
+
+export function setCastlePixelTextures({ seed = 1337, tileSize = 64, normalStrength = 1.0 } = {}) {
+  const prev = _castlePbrBundle;
+  const bundle = generateCastlePixelPBRTextures({
+    seed,
+    tileSize,
+    normalStrength: 2.8 * Math.max(0.25, normalStrength),
+  });
+  _castlePbrBundle = bundle;
+
+  wallTexState.albedo.value = bundle.wall.albedoTex;
+  wallTexState.nr.value = bundle.wall.normalRoughTex;
+  wallTexState.mix.value = 1;
+  wallTexState.tilePx.value = tileSize;
+  wallTexState.normalStrength.value = normalStrength;
+
+  courtyardTexState.albedo.value = bundle.courtyard.albedoTex;
+  courtyardTexState.nr.value = bundle.courtyard.normalRoughTex;
+  courtyardTexState.mix.value = 1;
+  courtyardTexState.tilePx.value = tileSize;
+  courtyardTexState.normalStrength.value = normalStrength;
+
+  woodTexState.albedo.value = bundle.wood.albedoTex;
+  woodTexState.nr.value = bundle.wood.normalRoughTex;
+  woodTexState.mix.value = 1;
+  woodTexState.tilePx.value = tileSize;
+  woodTexState.normalStrength.value = normalStrength * 0.85;
+
+  if (prev) {
+    prev.wall.albedoTex.dispose();
+    prev.wall.normalRoughTex.dispose();
+    prev.courtyard.albedoTex.dispose();
+    prev.courtyard.normalRoughTex.dispose();
+    prev.wood.albedoTex.dispose();
+    prev.wood.normalRoughTex.dispose();
+  }
+  return bundle;
+}
+
+function ensureCastlePixelTextures() {
+  if (!_castlePbrBundle) setCastlePixelTextures();
+}
+
+// Stone, flagstone, and timber surfaces get crisp NearestFilter pixel-art PBR
+// (albedo + Sobel tangent normal + roughness) via world-space triplanar mapping.
+function addStoneDetail(mat, optsOrScale = 0.35, amountArg = 0.16) {
+  const opts = typeof optsOrScale === 'object' && optsOrScale !== null
+    ? optsOrScale
+    : { noiseScale: optsOrScale, noiseAmount: amountArg };
+  const noiseScale = opts.noiseScale ?? 0.35;
+  const noiseAmount = opts.noiseAmount ?? 0.14;
+  const texState = opts.texState ?? null;
+  const texScale = opts.texScale ?? 0.18;
+  const texStrength = opts.texStrength ?? 0.96;
+  const tag = opts.tag ?? (texState ? 'pixel-pbr' : 'noise-detail');
+
+  mat.customProgramCacheKey = () =>
+    `castle-pixel:${tag}:${noiseScale}:${noiseAmount}:${texScale}:${texStrength}`;
+
   mat.onBeforeCompile = (shader) => {
-    shader.vertexShader = 'varying vec3 vWorldPos3;\n' + shader.vertexShader.replace(
+    if (texState) {
+      shader.uniforms.uPixAlbedo = texState.albedo;
+      shader.uniforms.uPixNR = texState.nr;
+      shader.uniforms.uPixMix = texState.mix;
+      shader.uniforms.uPixTilePx = texState.tilePx;
+      shader.uniforms.uPixNormalStr = texState.normalStrength;
+    }
+
+    shader.vertexShader = 'varying vec3 vWorldPos3;\nvarying vec3 vWorldNormal3;\n' + shader.vertexShader.replace(
       '#include <worldpos_vertex>',
       `#include <worldpos_vertex>
-      vWorldPos3 = (modelMatrix * instanceMatrixMaybe(vec4(transformed, 1.0))).xyz;`
+      vWorldPos3 = (modelMatrix * instanceMatrixMaybe(vec4(transformed, 1.0))).xyz;
+      vec3 vsObjNormal = normal;
+      #ifdef USE_INSTANCING
+        vsObjNormal = mat3(instanceMatrix) * vsObjNormal;
+      #endif
+      vWorldNormal3 = normalize(mat3(modelMatrix) * vsObjNormal);`
     ).replace(
       'void main() {',
       `vec4 instanceMatrixMaybe(vec4 p) {
@@ -27,8 +141,67 @@ function addStoneDetail(mat, scale = 0.35, amount = 0.16) {
       }
       void main() {`
     );
+
+    const triplanarDecl = texState
+      ? `uniform sampler2D uPixAlbedo;\nuniform sampler2D uPixNR;\nuniform float uPixMix;\nuniform float uPixTilePx;\nuniform float uPixNormalStr;\nvec2 csSnapUV(vec2 uv, float px) { return (floor(fract(uv) * px) + 0.5) / px; }\n`
+      : '';
+
+    const triplanarMap = texState
+      ? `float csDist = length(cameraPosition - vWorldPos3);
+        float csDistFade = smoothstep(45.0, 140.0, csDist);
+        vec3 csBn = abs(normalize(vWorldNormal3));
+        csBn = pow(csBn, vec3(6.0));
+        csBn /= max(csBn.x + csBn.y + csBn.z, 1e-4);
+        vec3 csNR = vec3(0.5, 0.5, 1.0);
+        float csRough = 0.85;
+        vec3 csWorldPerturb = vec3(0.0);
+        if (uPixMix > 0.001) {
+          vec3 wp = vWorldPos3 * ${texScale.toFixed(4)};
+          vec2 uvX = csSnapUV(vec2(wp.z, -wp.y), uPixTilePx);
+          vec2 uvZ = csSnapUV(vec2(wp.x, -wp.y), uPixTilePx);
+          vec2 uvY = csSnapUV(vec2(wp.x, wp.z), uPixTilePx);
+
+          vec3 texCol = texture2D(uPixAlbedo, uvX).rgb * csBn.x
+                      + texture2D(uPixAlbedo, uvY).rgb * csBn.y
+                      + texture2D(uPixAlbedo, uvZ).rgb * csBn.z;
+          diffuseColor.rgb *= mix(vec3(1.0), texCol * 1.18, ${texStrength.toFixed(3)} * uPixMix);
+
+          vec4 nrX = texture2D(uPixNR, uvX);
+          vec4 nrY = texture2D(uPixNR, uvY);
+          vec4 nrZ = texture2D(uPixNR, uvZ);
+          csRough = nrX.a * csBn.x + nrY.a * csBn.y + nrZ.a * csBn.z;
+
+          vec3 tnX = nrX.xyz * 2.0 - 1.0;
+          vec3 tnY = nrY.xyz * 2.0 - 1.0;
+          vec3 tnZ = nrZ.xyz * 2.0 - 1.0;
+          vec3 pX = tnX.x * vec3(0.0, 0.0, 1.0) + tnX.y * vec3(0.0, -1.0, 0.0);
+          vec3 pY = tnY.x * vec3(1.0, 0.0, 0.0) + tnY.y * vec3(0.0, 0.0, 1.0);
+          vec3 pZ = tnZ.x * vec3(1.0, 0.0, 0.0) + tnZ.y * vec3(0.0, -1.0, 0.0);
+          csWorldPerturb = pX * csBn.x + pY * csBn.y + pZ * csBn.z;
+        }\n`
+      : '';
+
+    const triplanarRough = texState
+      ? `#include <roughnessmap_fragment>
+        if (uPixMix > 0.001) {
+          roughnessFactor = clamp(mix(roughnessFactor, csRough, 0.85 * (1.0 - csDistFade * 0.65)), 0.16, 0.98);
+        }`
+      : '#include <roughnessmap_fragment>';
+
+    const triplanarNormal = texState
+      ? `#include <normal_fragment_maps>
+        if (uPixMix > 0.001) {
+          float csNFade = (1.0 - smoothstep(30.0, 96.0, csDist)) * uPixNormalStr;
+          if (csNFade > 0.01) {
+            vec3 csWorldN = normalize(normalize(vWorldNormal3) + csWorldPerturb * csNFade);
+            normal = normalize(mat3(viewMatrix) * csWorldN);
+          }
+        }`
+      : '#include <normal_fragment_maps>';
+
     shader.fragmentShader = `varying vec3 vWorldPos3;
-float scHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+varying vec3 vWorldNormal3;
+${triplanarDecl}float scHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float scNoise(vec2 p) {
   vec2 i = floor(p), f = fract(p);
   vec2 u = f * f * (3.0 - 2.0 * f);
@@ -38,32 +211,45 @@ float scNoise(vec2 p) {
 ` + shader.fragmentShader.replace(
       '#include <map_fragment>',
       `#include <map_fragment>
-      {
-        vec3 sp = vWorldPos3 * ${scale.toFixed(3)};
-        float v = (scNoise(sp.xy + sp.z) * 0.55 + scNoise(sp.yz * 1.7 + sp.x) * 0.45 - 0.5) * ${amount.toFixed(3)};
+      ${triplanarMap}{
+        vec3 sp = vWorldPos3 * ${noiseScale.toFixed(3)};
+        float v = (scNoise(sp.xy + sp.z) * 0.55 + scNoise(sp.yz * 1.7 + sp.x) * 0.45 - 0.5) * ${noiseAmount.toFixed(3)};
         diffuseColor.rgb *= (1.0 + v);
       }`
+    ).replace(
+      '#include <roughnessmap_fragment>',
+      triplanarRough
+    ).replace(
+      '#include <normal_fragment_maps>',
+      triplanarNormal
     );
   };
   return mat;
 }
 
-const STONE = addStoneDetail(new THREE.MeshStandardMaterial({ color: 0x9a9287, roughness: 0.88, metalness: 0.02 }));
-const STONE_DARK = addStoneDetail(new THREE.MeshStandardMaterial({ color: 0x746c62, roughness: 0.92 }));
-const ROOF = new THREE.MeshStandardMaterial({ color: 0x3d5068, roughness: 0.55, metalness: 0.12 });
-const BANNER = new THREE.MeshStandardMaterial({ color: 0x7a1f2b, roughness: 0.75, side: THREE.DoubleSide });
-const BANNER_TRIM = new THREE.MeshStandardMaterial({ color: 0xc9a24a, roughness: 0.5, metalness: 0.4, side: THREE.DoubleSide });
+const STONE = addStoneDetail(new THREE.MeshStandardMaterial({ color: 0xe8e1d8, roughness: 0.82, metalness: 0.04 }), {
+  noiseScale: 0.35, noiseAmount: 0.1, texState: wallTexState, texScale: 0.18, texStrength: 0.96, tag: 'wall',
+});
+const STONE_DARK = addStoneDetail(new THREE.MeshStandardMaterial({ color: 0xb2abc0, roughness: 0.86, metalness: 0.05 }), {
+  noiseScale: 0.35, noiseAmount: 0.1, texState: wallTexState, texScale: 0.21, texStrength: 0.94, tag: 'wall-dark',
+});
+const ROOF = new THREE.MeshStandardMaterial({ color: 0x3c1c6f, roughness: 0.52, metalness: 0.16 });
+const BANNER = new THREE.MeshStandardMaterial({ color: 0x911934, roughness: 0.72, side: THREE.DoubleSide });
+const BANNER_TRIM = new THREE.MeshStandardMaterial({ color: 0xe8b84a, roughness: 0.45, metalness: 0.45, side: THREE.DoubleSide });
 const WINDOW_MAT = new THREE.MeshStandardMaterial({
-  color: 0x2b3a52, roughness: 0.12, metalness: 0.6,
+  color: 0x1f6c66, roughness: 0.14, metalness: 0.55,
   emissive: 0xffb43c, emissiveIntensity: 0.0,
 });
-const FRAME_MAT = addStoneDetail(new THREE.MeshStandardMaterial({ color: 0x847c70, roughness: 0.9 }));
-const LAMP_MAT = new THREE.MeshStandardMaterial({ color: 0x2c2a26, roughness: 0.7, metalness: 0.5 });
+const FRAME_MAT = addStoneDetail(new THREE.MeshStandardMaterial({ color: 0xd0c9d8, roughness: 0.84 }), {
+  noiseScale: 0.35, noiseAmount: 0.1, texState: wallTexState, texScale: 0.26, texStrength: 0.9, tag: 'frame',
+});
+const LAMP_MAT = new THREE.MeshStandardMaterial({ color: 0x24123a, roughness: 0.65, metalness: 0.55 });
 const LAMP_GLOW = new THREE.MeshBasicMaterial({ color: 0xffc86a });
 LAMP_GLOW.toneMapped = false;
 
 export class Castle {
   constructor(scene) {
+    ensureCastlePixelTextures();
     this.group = new THREE.Group();
     this.colliders = [];
     const { x: cx, z: cz } = CASTLE_PLATEAU;
@@ -216,7 +402,9 @@ export class Castle {
     // Lintel above the door
     wall(eX, hallY + doorH + (hallH - doorH) / 2, hallZ, wallT, hallH - doorH, doorW);
     // Floor + ceiling
-    const wood = addStoneDetail(new THREE.MeshStandardMaterial({ color: 0x6a5138, roughness: 0.8 }), 0.9, 0.22);
+    const wood = addStoneDetail(new THREE.MeshStandardMaterial({ color: 0xdfd3c4, roughness: 0.78 }), {
+      noiseScale: 0.75, noiseAmount: 0.14, texState: woodTexState, texScale: 0.32, texStrength: 0.95, tag: 'wood',
+    });
     const floor = new THREE.Mesh(new THREE.BoxGeometry(hallW, 0.3, hallD), wood);
     floor.position.set(hallX, hallY + 0.15, hallZ);
     floor.receiveShadow = true;
@@ -339,6 +527,7 @@ export class Castle {
     flameMat.toneMapped = false;
     // Soft additive halo billboard around each flame
     const glowTex = (() => {
+      if (typeof document === 'undefined') return null;
       const cv = document.createElement('canvas');
       cv.width = cv.height = 64;
       const ctx = cv.getContext('2d');
@@ -519,8 +708,10 @@ export class Castle {
 
     // ---------- courtyard paving ----------
     const courtY = terrainHeight(cx + 2, cz + 8);
-    const paving = new THREE.Mesh(new THREE.CircleGeometry(38, 48), addStoneDetail(
-      new THREE.MeshStandardMaterial({ color: 0x8d867b, roughness: 0.95 }), 1.1, 0.3));
+    const pavingMat = addStoneDetail(new THREE.MeshStandardMaterial({ color: 0xe6dfd6, roughness: 0.85 }), {
+      noiseScale: 0.9, noiseAmount: 0.1, texState: courtyardTexState, texScale: 0.22, texStrength: 0.96, tag: 'courtyard',
+    });
+    const paving = new THREE.Mesh(new THREE.CircleGeometry(38, 48), pavingMat);
     paving.rotation.x = -Math.PI / 2;
     paving.position.set(cx + 2, courtY + 0.06, cz + 8);
     paving.receiveShadow = true;

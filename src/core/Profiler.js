@@ -6,11 +6,11 @@ import { OPTIMIZED, opt } from '../util/perfFlags.js';
 // to spare it steps back up, so the game keeps a stable frame rate.
 
 export const TIERS = [
-  { name: 'ULTRA', pixelRatio: 1.75, bloom: 0.35, grass: 1.0, shadow: 2048, shadows: true, postfx: true, envInterval: 6, particleScale: 1.0, landmarkDist: 400 },
-  { name: 'HIGH', pixelRatio: 1.5, bloom: 0.32, grass: 0.8, shadow: 2048, shadows: true, postfx: true, envInterval: 8, particleScale: 1.0, landmarkDist: 320 },
-  { name: 'MEDIUM', pixelRatio: 1.15, bloom: 0.24, grass: 0.5, shadow: 1024, shadows: true, postfx: true, envInterval: 14, particleScale: 0.75, landmarkDist: 240 },
-  { name: 'LOW', pixelRatio: 0.85, bloom: 0.0, grass: 0.22, shadow: 512, shadows: true, postfx: false, envInterval: 30, particleScale: 0.45, landmarkDist: 175 },
-  { name: 'ECO', pixelRatio: 0.72, bloom: 0.0, grass: 0.12, shadow: 0, shadows: false, postfx: false, envInterval: 0, particleScale: 0.3, landmarkDist: 135 },
+  { name: 'ULTRA', pixelRatio: 1.75, bloom: 0.35, grass: 1.0, shadow: 2048, shadows: true, postfx: true, ssao: true, envInterval: 6, particleScale: 1.0, landmarkDist: 400 },
+  { name: 'HIGH', pixelRatio: 1.5, bloom: 0.32, grass: 0.8, shadow: 2048, shadows: true, postfx: true, ssao: true, envInterval: 8, particleScale: 1.0, landmarkDist: 320 },
+  { name: 'MEDIUM', pixelRatio: 1.15, bloom: 0.24, grass: 0.5, shadow: 1024, shadows: true, postfx: true, ssao: false, envInterval: 14, particleScale: 0.75, landmarkDist: 240 },
+  { name: 'LOW', pixelRatio: 0.85, bloom: 0.0, grass: 0.22, shadow: 512, shadows: true, postfx: false, ssao: false, envInterval: 30, particleScale: 0.45, landmarkDist: 175 },
+  { name: 'ECO', pixelRatio: 0.72, bloom: 0.0, grass: 0.12, shadow: 0, shadows: false, postfx: false, ssao: false, envInterval: 0, particleScale: 0.3, landmarkDist: 135 },
 ];
 
 export class Profiler {
@@ -77,6 +77,7 @@ export class Profiler {
     const t = TIERS[this.tier];
     this.engine.setPixelRatio(t.pixelRatio);
     this.engine.setPostProcessing?.(t.postfx);
+    this.engine.applyTierSSAO?.(t.ssao);
     if (renderer) {
       renderer.shadowMap.enabled = t.shadows && !this.engine.isSoftwareGl;
     }
