@@ -3,6 +3,7 @@ import { WizardModel } from '../player/WizardModel.js';
 import { makeRng } from '../util/noise.js';
 import { pickGreeting, pickConversation } from '../systems/Dialogue.js';
 import { OPTIMIZED } from '../util/perfFlags.js';
+import { applyAnimeCharacterShader, enableOutlineLayer } from '../core/ToonShaders.js';
 
 // Students follow a daily schedule: lessons in the great hall in the morning,
 // courtyard at midday, meadow walks in the afternoon, keep (dorms) at night.
@@ -57,6 +58,7 @@ export class NPC {
     const s = isProfessor ? 1.04 : 0.88 + rng() * 0.14;
     this._modelScale = s;
     this.model.root.scale.setScalar(s);
+    enableOutlineLayer(this.model.root, true);
     scene.add(this.model.root);
 
     this.position = new THREE.Vector3();
@@ -113,6 +115,7 @@ export class NPC {
       this.model.root.scale.setScalar(this._modelScale);
       if (!this.model.root.parent) this.scene.add(this.model.root);
     }
+    enableOutlineLayer(this.model.root, true);
     this.model.root.position.copy(this.position);
     this.model.root.rotation.y = this.facing;
   }
@@ -482,6 +485,8 @@ export class NPCManager {
     this.merchant.model.root.traverse((o) => {
       if (o.isMesh && o.material?.color) o.material = o.material.clone();
     });
+    applyAnimeCharacterShader(this.merchant.model.root, { rimColor: 0xe6c77a, rimStrength: 0.26 });
+    enableOutlineLayer(this.merchant.model.root, true);
     this.npcs.push(this.merchant);
 
     // Professor Maelis holds post by the gate — the first quest giver

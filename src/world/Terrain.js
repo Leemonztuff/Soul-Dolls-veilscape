@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { fbm2D, ridgedFbm2D } from '../util/noise.js';
 import { biomeAt, biomeElevationModifier, BIOMES, BIOME_TEMPERATE, BIOME_MAGICAL, BIOME_SWAMP, DEFAULT_BIOME_SEED } from './Biomes.js';
 import { isLowEndMobile, prefersTouchLayout } from '../util/deviceProfile.js';
+import { applyGhibliTerrainShader, applyRampToonShader } from '../core/ToonShaders.js';
 
 // Heightfield terrain around the academy and the expanded regions.
 // Height sampling is a pure deterministic function so gameplay code
@@ -239,20 +240,28 @@ float tNoise(vec2 p) {
         '#include <map_fragment>',
         `#include <map_fragment>
         {
+          // Suavizar la foto de césped oscura hacia un lienzo gouache luminoso
+          // manteniendo variación orgánica para que luzcan los tintes de cada bioma.
+          float gLum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+          vec3 normalizedTex = diffuseColor.rgb * (0.96 / max(gLum, 0.16));
+          diffuseColor.rgb = mix(vec3(0.92, 0.96, 0.88), clamp(normalizedTex, 0.55, 1.18), 0.34);
+
           vec2 sp = vTWorld.xz;
           float v = uDetail > 0.5
-            ? (tNoise(sp * 1.7) * 0.45 + tNoise(sp * 0.31) * 0.55 - 0.5) * 0.16
+            ? (tNoise(sp * 1.7) * 0.45 + tNoise(sp * 0.31) * 0.55 - 0.5) * 0.14
             : 0.0;
-          diffuseColor.rgb *= (1.0 + v) * (1.0 - uWet * 0.3);
+          diffuseColor.rgb *= (1.0 + v) * (1.0 - uWet * 0.26);
           // Snow settles on flatter, higher ground first
           if (uSnow > 0.001) {
             float cover = uSnow * smoothstep(-4.0, 14.0, vTWorld.y);
             if (uDetail > 0.5) cover *= 0.75 + 0.25 * tNoise(sp * 0.6);
-            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.92, 0.94, 0.98), clamp(cover, 0.0, 0.95));
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.94, 0.96, 1.0), clamp(cover, 0.0, 0.95));
           }
         }`
       );
     };
+
+    applyGhibliTerrainShader(mat);
 
     this.mesh = new THREE.Mesh(geo, mat);
     this.mesh.receiveShadow = true;
@@ -285,6 +294,7 @@ float tNoise(vec2 p) {
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
     });
+    applyRampToonShader(pathMat, { strength: 0.72 });
 
     for (const seg of PATH_SEGMENTS) {
       const positions = [];

@@ -67,24 +67,25 @@ export class Minimap {
           top: 78px;
           right: 28px;
           width: 190px;
-          color: #e8f0fa;
-          font-family: Georgia, serif;
+          color: #f1e6c8;
+          font-family: 'Pixelify Sans', sans-serif;
           pointer-events: none;
           user-select: none;
-          filter: drop-shadow(0 8px 18px rgba(0, 0, 0, 0.48));
+          filter: drop-shadow(3px 3px 0px #0b090e);
         }
         #minimap .map-head {
           display: flex;
           align-items: center;
           justify-content: space-between;
           margin: 0 5px 6px;
-          color: rgba(225, 235, 250, 0.82);
-          font-size: 10px;
-          letter-spacing: 2.4px;
+          color: #f1e6c8;
+          font-family: 'Silkscreen', monospace;
+          font-size: 9px;
+          letter-spacing: 2px;
           text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
         }
         #minimap .map-head .north {
-          color: #d2ad63;
+          color: #e8b84a;
           letter-spacing: 1px;
         }
         #minimap .map-surface {
@@ -93,15 +94,15 @@ export class Minimap {
           height: 190px;
           overflow: hidden;
           border-radius: 50%;
-          border: 1px solid rgba(206, 222, 240, 0.48);
+          border: 3px solid #a67f46;
           background:
             radial-gradient(circle at 51% 34%, rgba(95, 121, 88, 0.34), transparent 27%),
             radial-gradient(circle at 72% 70%, rgba(49, 100, 115, 0.30), transparent 30%),
-            linear-gradient(145deg, rgba(26, 38, 49, 0.94), rgba(8, 14, 24, 0.94));
+            linear-gradient(145deg, rgba(20, 17, 28, 0.94), rgba(11, 9, 14, 0.96));
           box-shadow:
-            inset 0 0 0 5px rgba(6, 12, 20, 0.42),
-            inset 0 0 36px rgba(0, 0, 0, 0.46),
-            0 0 0 1px rgba(8, 12, 20, 0.72);
+            inset 0 0 0 4px rgba(92, 66, 39, 0.55),
+            inset 0 0 36px rgba(11, 9, 14, 0.55),
+            0 0 0 2px #0b090e;
         }
         #minimap .map-art {
           position: absolute;
@@ -225,33 +226,35 @@ export class Minimap {
         #minimap .map-foot {
           margin-top: 7px;
           padding: 7px 10px 8px;
-          border: 1px solid rgba(190, 210, 235, 0.26);
-          border-radius: 8px;
-          background: rgba(8, 12, 22, 0.70);
+          border: 2px solid #a67f46;
+          border-radius: 0px;
+          background: #14111c;
+          box-shadow: 3px 3px 0px #0b090e;
           line-height: 1.25;
         }
         #minimap .objective-kicker {
-          color: #d2ad63;
+          color: #e8b84a;
+          font-family: 'Silkscreen', monospace;
           font-size: 8px;
-          letter-spacing: 2px;
+          letter-spacing: 1.5px;
           margin-bottom: 3px;
         }
         #minimap .objective-name {
           overflow: hidden;
-          color: #eef3f9;
-          font-size: 11px;
+          color: #f1e6c8;
+          font-size: 12px;
           letter-spacing: 0.45px;
           text-overflow: ellipsis;
           white-space: nowrap;
         }
         #minimap .objective-distance {
-          color: rgba(190, 214, 235, 0.78);
-          font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-          font-size: 9px;
+          color: #a79ba7;
+          font-family: 'Silkscreen', monospace;
+          font-size: 8.5px;
           letter-spacing: 1px;
           margin-top: 3px;
         }
-        #minimap.complete .objective-kicker { color: #8ae4c0; }
+        #minimap.complete .objective-kicker { color: #5fe4d3; }
         #minimap.complete .objective-distance { display: none; }
         #minimap .map-legend {
           display: grid;
@@ -259,10 +262,10 @@ export class Minimap {
           justify-content: center;
           gap: 5px 10px;
           margin-top: 7px;
-          color: rgba(220, 230, 240, 0.76);
-          font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-          font-size: 7.5px;
-          letter-spacing: 0.7px;
+          color: #c2a77c;
+          font-family: 'Silkscreen', monospace;
+          font-size: 7px;
+          letter-spacing: 0.6px;
         }
         #minimap .legend-item {
           display: inline-flex;

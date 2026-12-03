@@ -102,29 +102,51 @@ export function analyzeMeshAnatomy(rootObject) {
     };
   };
 
-  // Medimos envergadura en hombros/brazos vs ancho de cintura para distinguir T-pose / A-pose
+  // Medimos perfil por franjas para soportar proporciones estándar y estilizadas (chibi / SD)
+  let armBandMaxX = 0;
+  let armBandYNorm = 0.78;
+  for (let i = 6; i <= 18; i++) {
+    const y0 = i * 0.045;
+    const y1 = y0 + 0.05;
+    const s = bandStats(y0, y1);
+    if (s.count >= 12 && s.maxAbsX > armBandMaxX) {
+      armBandMaxX = s.maxAbsX;
+      armBandYNorm = (y0 + y1) * 0.5;
+    }
+  }
+
+  const isChibiSD = armBandYNorm < 0.62 && armBandMaxX > h * 0.28;
+
   const upperBand = bandStats(0.72, 0.84);
   const midArmBand = bandStats(0.55, 0.72);
-  const waistBand = bandStats(0.50, 0.58, (p) => Math.abs(p.x) < h * 0.22);
-  const hipBand = bandStats(0.45, 0.54, (p) => Math.abs(p.x) < h * 0.2);
+  const waistBand = isChibiSD
+    ? bandStats(0.32, 0.42, (p) => Math.abs(p.x) < h * 0.22)
+    : bandStats(0.50, 0.58, (p) => Math.abs(p.x) < h * 0.22);
+  const hipBand = isChibiSD
+    ? bandStats(0.24, 0.34, (p) => Math.abs(p.x) < h * 0.2)
+    : bandStats(0.45, 0.54, (p) => Math.abs(p.x) < h * 0.2);
   const footLBand = bandStats(0.01, 0.08, (p) => p.x > 0.01 * h);
   const footRBand = bandStats(0.01, 0.08, (p) => p.x < -0.01 * h);
-  const headBand = bandStats(0.84, 0.96, (p) => Math.abs(p.x) < h * 0.16);
+  const headBand = isChibiSD
+    ? bandStats(0.62, 0.90, (p) => Math.abs(p.x) < h * 0.30)
+    : bandStats(0.84, 0.96, (p) => Math.abs(p.x) < h * 0.16);
 
-  const armSpan = Math.max(upperBand.maxAbsX, midArmBand.maxAbsX);
+  const armSpan = isChibiSD ? armBandMaxX : Math.max(upperBand.maxAbsX, midArmBand.maxAbsX);
   const torsoHalfW = Math.max(waistBand.maxAbsX * 0.65, h * 0.085);
   const shoulderX = Math.max(torsoHalfW * 0.92, Math.min(h * 0.16, armSpan * 0.34));
-  const isTPose = upperBand.maxAbsX > h * 0.34;
+  const isTPose = isChibiSD ? armBandMaxX > h * 0.28 : upperBand.maxAbsX > h * 0.34;
   const isAPose = !isTPose && midArmBand.maxAbsX > torsoHalfW * 1.45;
   const poseType = isTPose ? 'T-Pose' : isAPose ? 'A-Pose' : 'Compacto';
 
-  const wristX = Math.max(shoulderX + h * 0.16, armSpan * 0.9);
-  const shoulderY = minY + 0.785 * h;
-  const wristY = isTPose
-    ? minY + 0.77 * h
-    : isAPose
-      ? minY + 0.56 * h
-      : minY + 0.50 * h;
+  const wristX = Math.max(shoulderX + h * 0.14, armSpan * 0.86);
+  const shoulderY = isChibiSD ? minY + (armBandYNorm + 0.01) * h : minY + 0.785 * h;
+  const wristY = isChibiSD
+    ? minY + Math.max(0.32, armBandYNorm - 0.01) * h
+    : isTPose
+      ? minY + 0.77 * h
+      : isAPose
+        ? minY + 0.56 * h
+        : minY + 0.50 * h;
   const elbowX = (shoulderX + wristX) * 0.5;
   const elbowY = (shoulderY + wristY) * 0.5;
 
@@ -139,29 +161,53 @@ export function analyzeMeshAnatomy(rootObject) {
   const round3 = (n) => Math.round(n * 1000) / 1000;
   const pt = (x, y, z) => [round3(x), round3(y), round3(z)];
 
-  const landmarks = {
-    pelvis: pt(0, minY + 0.525 * h, torsoZ),
-    spine1: pt(0, minY + 0.59 * h, torsoZ),
-    spine3: pt(0, minY + 0.72 * h, torsoZ),
-    neck: pt(0, minY + 0.825 * h, headZ),
-    head: pt(0, minY + 0.895 * h, headZ),
+  const landmarks = isChibiSD
+    ? {
+        pelvis: pt(0, minY + 0.265 * h, torsoZ),
+        spine1: pt(0, minY + 0.355 * h, torsoZ),
+        spine3: pt(0, minY + 0.455 * h, torsoZ),
+        neck: pt(0, minY + 0.560 * h, torsoZ * 0.9),
+        head: pt(0, minY + 0.710 * h, headZ),
 
-    shoulderL: pt(shoulderX, shoulderY, torsoZ),
-    elbowL: pt(elbowX, elbowY, torsoZ - 0.015 * h),
-    wristL: pt(wristX, wristY, torsoZ + 0.01 * h),
+        shoulderL: pt(shoulderX, shoulderY, torsoZ * 0.8),
+        elbowL: pt(elbowX, elbowY, torsoZ * 0.8),
+        wristL: pt(wristX, wristY, torsoZ * 0.8),
 
-    shoulderR: pt(-shoulderX, shoulderY, torsoZ),
-    elbowR: pt(-elbowX, elbowY, torsoZ - 0.015 * h),
-    wristR: pt(-wristX, wristY, torsoZ + 0.01 * h),
+        shoulderR: pt(-shoulderX, shoulderY, torsoZ * 0.8),
+        elbowR: pt(-elbowX, elbowY, torsoZ * 0.8),
+        wristR: pt(-wristX, wristY, torsoZ * 0.8),
 
-    hipL: pt(legX * 0.85, minY + 0.50 * h, torsoZ),
-    kneeL: pt(legX, minY + 0.275 * h, torsoZ + 0.01 * h),
-    ankleL: pt(legX, minY + 0.065 * h, footLBand.count ? footLBand.cz - 0.02 * h : torsoZ - 0.02 * h),
+        hipL: pt(legX * 0.88, minY + 0.240 * h, torsoZ),
+        kneeL: pt(legX, minY + 0.138 * h, torsoZ),
+        ankleL: pt(legX, minY + 0.052 * h, footLBand.count ? footLBand.cz - 0.015 * h : torsoZ),
 
-    hipR: pt(-legX * 0.85, minY + 0.50 * h, torsoZ),
-    kneeR: pt(-legX, minY + 0.275 * h, torsoZ + 0.01 * h),
-    ankleR: pt(-legX, minY + 0.065 * h, footRBand.count ? footRBand.cz - 0.02 * h : torsoZ - 0.02 * h),
-  };
+        hipR: pt(-legX * 0.88, minY + 0.240 * h, torsoZ),
+        kneeR: pt(-legX, minY + 0.138 * h, torsoZ),
+        ankleR: pt(-legX, minY + 0.052 * h, footRBand.count ? footRBand.cz - 0.015 * h : torsoZ),
+      }
+    : {
+        pelvis: pt(0, minY + 0.525 * h, torsoZ),
+        spine1: pt(0, minY + 0.59 * h, torsoZ),
+        spine3: pt(0, minY + 0.72 * h, torsoZ),
+        neck: pt(0, minY + 0.825 * h, headZ),
+        head: pt(0, minY + 0.895 * h, headZ),
+
+        shoulderL: pt(shoulderX, shoulderY, torsoZ),
+        elbowL: pt(elbowX, elbowY, torsoZ - 0.015 * h),
+        wristL: pt(wristX, wristY, torsoZ + 0.01 * h),
+
+        shoulderR: pt(-shoulderX, shoulderY, torsoZ),
+        elbowR: pt(-elbowX, elbowY, torsoZ - 0.015 * h),
+        wristR: pt(-wristX, wristY, torsoZ + 0.01 * h),
+
+        hipL: pt(legX * 0.85, minY + 0.50 * h, torsoZ),
+        kneeL: pt(legX, minY + 0.275 * h, torsoZ + 0.01 * h),
+        ankleL: pt(legX, minY + 0.065 * h, footLBand.count ? footLBand.cz - 0.02 * h : torsoZ - 0.02 * h),
+
+        hipR: pt(-legX * 0.85, minY + 0.50 * h, torsoZ),
+        kneeR: pt(-legX, minY + 0.275 * h, torsoZ + 0.01 * h),
+        ankleR: pt(-legX, minY + 0.065 * h, footRBand.count ? footRBand.cz - 0.02 * h : torsoZ - 0.02 * h),
+      };
 
   return {
     height: h,
@@ -173,6 +219,7 @@ export function analyzeMeshAnatomy(rootObject) {
       depth: maxZ - minZ,
     },
     poseType,
+    isChibiSD,
     landmarks,
   };
 }
@@ -241,14 +288,14 @@ export function autoRigModel(sourceRoot, landmarksInput = null, options = {}) {
   const hipLW = v3(L.hipL);
   const kneeLW = v3(L.kneeL);
   const ankleLW = v3(L.ankleL);
-  const ballLW = ankleLW.clone().add(new THREE.Vector3(0, -h * 0.045, h * 0.075));
-  const ballLeafLW = ballLW.clone().add(new THREE.Vector3(0, 0, h * 0.055));
+  const ballLW = ankleLW.clone().add(new THREE.Vector3(0, -Math.min(h * 0.04, Math.max(0.02, ankleLW.y - analysis.minY - 0.01)), h * 0.07));
+  const ballLeafLW = ballLW.clone().add(new THREE.Vector3(0, 0, h * 0.05));
 
   const hipRW = v3(L.hipR);
   const kneeRW = v3(L.kneeR);
   const ankleRW = v3(L.ankleR);
-  const ballRW = ankleRW.clone().add(new THREE.Vector3(0, -h * 0.045, h * 0.075));
-  const ballLeafRW = ballRW.clone().add(new THREE.Vector3(0, 0, h * 0.055));
+  const ballRW = ankleRW.clone().add(new THREE.Vector3(0, -Math.min(h * 0.04, Math.max(0.02, ankleRW.y - analysis.minY - 0.01)), h * 0.07));
+  const ballLeafRW = ballRW.clone().add(new THREE.Vector3(0, 0, h * 0.05));
 
   const rootW = new THREE.Vector3(0, analysis.minY, 0);
 
@@ -312,7 +359,7 @@ export function autoRigModel(sourceRoot, landmarksInput = null, options = {}) {
     { name: 'spine_02', a: spine2W, b: spine3W, radius: h * 0.14, group: 'torso', side: 0 },
     { name: 'spine_03', a: spine3W, b: neckW, radius: h * 0.15, group: 'torso', side: 0 },
     { name: 'neck_01', a: neckW, b: headW, radius: h * 0.08, group: 'head', side: 0 },
-    { name: 'head', a: headW, b: headLeafW, radius: h * 0.14, group: 'head', side: 0 },
+    { name: 'head', a: headW, b: headLeafW, radius: h * 0.16, group: 'head', side: 0 },
 
     { name: 'clavicle_l', a: spine3W, b: shoulderLW, radius: h * 0.08, group: 'arm', side: 1 },
     { name: 'upperarm_l', a: shoulderLW, b: elbowLW, radius: h * 0.08, group: 'arm', side: 1 },
@@ -338,33 +385,46 @@ export function autoRigModel(sourceRoot, landmarksInput = null, options = {}) {
   const shoulderWidthAvg = (Math.abs(shoulderLW.x) + Math.abs(shoulderRW.x)) * 0.5;
   const pelvisY = pelvisW.y;
   const neckY = neckW.y;
+  const armMaxY = Math.max(shoulderLW.y, elbowLW.y, wristLW.y, shoulderRW.y, elbowRW.y, wristRW.y);
+  const armMinY = Math.min(shoulderLW.y, elbowLW.y, wristLW.y, shoulderRW.y, elbowRW.y, wristRW.y);
 
   const computeVertexWeights = (vx, vy, vz) => {
     const scored = [];
     for (const d of deformers) {
       let dist = pointSegmentDistance(vx, vy, vz, d.a.x, d.a.y, d.a.z, d.b.x, d.b.y, d.b.z);
 
-      // Aislamiento anatómico para evitar sangrado entre extremidades y torso
+      // Aislamiento anatómico para evitar sangrado entre extremidades, cabeza y torso
       if (d.side !== 0) {
         if ((d.side > 0 && vx < -0.015 * h) || (d.side < 0 && vx > 0.015 * h)) {
           dist *= 6.0;
         }
       }
-      if (d.group === 'leg' && vy > pelvisY + 0.04 * h) {
-        dist += (vy - pelvisY) * 2.5;
+      if (d.group === 'leg' && vy > pelvisY + 0.03 * h) {
+        dist += (vy - pelvisY) * 2.8;
       }
       if (d.group === 'arm') {
-        if (vy < pelvisY - 0.18 * h) dist += (pelvisY - vy) * 2.0;
+        if (vy < Math.min(pelvisY - 0.12 * h, armMinY - 0.11 * h)) {
+          dist += (armMinY - vy) * 2.6;
+        }
+        // Todo lo que está por encima del cuello pertenece a la cabeza (incluso en cabezas SD anchas)
+        if (vy > Math.max(neckY, armMaxY) + 0.025 * h) {
+          dist += (vy - neckY) * 4.5;
+        }
         // Dentro del tronco en altura de cintura/pecho, priorizar columna sobre brazos
         if (Math.abs(vx) < shoulderWidthAvg * 0.72 && vy < neckY && vy > pelvisY - 0.05 * h) {
           dist *= 2.4;
         }
       }
-      if (d.group === 'torso' && Math.abs(vx) > shoulderWidthAvg * 1.1) {
-        dist += (Math.abs(vx) - shoulderWidthAvg) * 1.8;
+      if (d.group === 'torso') {
+        if (Math.abs(vx) > shoulderWidthAvg * 1.1 && vy < neckY) {
+          dist += (Math.abs(vx) - shoulderWidthAvg) * 1.8;
+        }
+        if (vy > neckY + 0.03 * h) {
+          dist += (vy - neckY) * 4.0;
+        }
       }
-      if (d.group === 'head' && vy < neckY - 0.03 * h) {
-        dist += (neckY - vy) * 3.0;
+      if (d.group === 'head' && vy < neckY - 0.025 * h) {
+        dist += (neckY - vy) * 3.2;
       }
 
       const normDist = dist / Math.max(d.radius, 0.01);
@@ -408,15 +468,17 @@ export function autoRigModel(sourceRoot, landmarksInput = null, options = {}) {
     if (!obj.isMesh || !obj.geometry?.attributes?.position) return;
 
     // Clonar geometría y hornear la transformación relativa al origen del personaje
-    // para que el esqueleto y la malla compartan el mismo espacio sin dobles escalas.
+    // usando nuevos Float32BufferAttribute para soportar mallas cuantizadas/intercaladas.
     const geom = obj.geometry.clone();
     relMat.multiplyMatrices(srcRootInv, obj.matrixWorld);
     normalMat.getNormalMatrix(relMat);
 
-    const pos = geom.attributes.position;
-    const norm = geom.attributes.normal;
-    const count = pos.count;
+    const srcPos = geom.attributes.position;
+    const srcNorm = geom.attributes.normal;
+    const count = srcPos.count;
 
+    const bakedPos = new Float32Array(count * 3);
+    const bakedNorm = srcNorm ? new Float32Array(count * 3) : null;
     const skinIndices = new Uint16Array(count * 4);
     const skinWeights = new Float32Array(count * 4);
 
@@ -425,18 +487,25 @@ export function autoRigModel(sourceRoot, landmarksInput = null, options = {}) {
     let centroidZ = 0;
 
     for (let i = 0; i < count; i++) {
-      tmpV.fromBufferAttribute(pos, i).applyMatrix4(relMat);
-      pos.setXYZ(i, tmpV.x, tmpV.y, tmpV.z);
+      tmpV.fromBufferAttribute(srcPos, i).applyMatrix4(relMat);
+      bakedPos[i * 3] = tmpV.x;
+      bakedPos[i * 3 + 1] = tmpV.y;
+      bakedPos[i * 3 + 2] = tmpV.z;
       centroidX += tmpV.x;
       centroidY += tmpV.y;
       centroidZ += tmpV.z;
-      if (norm) {
-        tmpN.fromBufferAttribute(norm, i).applyMatrix3(normalMat).normalize();
-        norm.setXYZ(i, tmpN.x, tmpN.y, tmpN.z);
+      if (srcNorm && bakedNorm) {
+        tmpN.fromBufferAttribute(srcNorm, i).applyMatrix3(normalMat).normalize();
+        bakedNorm[i * 3] = tmpN.x;
+        bakedNorm[i * 3 + 1] = tmpN.y;
+        bakedNorm[i * 3 + 2] = tmpN.z;
       }
     }
-    pos.needsUpdate = true;
-    if (norm) norm.needsUpdate = true;
+    const pos = new THREE.Float32BufferAttribute(bakedPos, 3);
+    geom.setAttribute('position', pos);
+    if (bakedNorm) {
+      geom.setAttribute('normal', new THREE.Float32BufferAttribute(bakedNorm, 3));
+    }
     geom.computeBoundingBox();
     geom.computeBoundingSphere();
 
@@ -452,9 +521,9 @@ export function autoRigModel(sourceRoot, landmarksInput = null, options = {}) {
       }
     } else {
       for (let i = 0; i < count; i++) {
-        const vx = pos.getX(i);
-        const vy = pos.getY(i);
-        const vz = pos.getZ(i);
+        const vx = bakedPos[i * 3];
+        const vy = bakedPos[i * 3 + 1];
+        const vz = bakedPos[i * 3 + 2];
         const { indices, weights } = computeVertexWeights(vx, vy, vz);
         for (let k = 0; k < 4; k++) {
           skinIndices[i * 4 + k] = indices[k];

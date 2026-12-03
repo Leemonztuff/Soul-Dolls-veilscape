@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeStatics } from '../util/mergeStatics.js';
+import { applyAnimeCharacterShader, enableOutlineLayer } from '../core/ToonShaders.js';
 
 // Procedural robed apprentice: articulated Object3D rig with code-driven
 // animation states (idle, walk, run, jump, fall, dodge, cast). Placeholder
@@ -168,6 +169,8 @@ export class WizardModel {
     this._broomT = 0;
     this._mats = { ROBE, ROBE_TRIM, SKIN, HAIR };
     this._batchRig({ ROBE, ROBE_TRIM, SKIN, HAIR, WAND, EYE: eyeMat });
+    applyAnimeCharacterShader(this.root, { rimColor: 0xe4f1ff, rimStrength: 0.20 });
+    enableOutlineLayer(this.root, true);
   }
 
   // The broom hangs off the hips so it inherits the rider's lean, and runs

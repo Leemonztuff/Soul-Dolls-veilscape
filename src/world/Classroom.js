@@ -3,6 +3,7 @@ import { terrainHeight, CASTLE_PLATEAU } from './Terrain.js';
 import { makeRng } from '../util/noise.js';
 import { mergeStatics } from '../util/mergeStatics.js';
 import { OPTIMIZED } from '../util/perfFlags.js';
+import { applyRampToonShader } from '../core/ToonShaders.js';
 
 // The Charms Hall — a teaching room in the castle's west annex, plus the
 // academy's moving stair. Enchanted books orbit the lectern, a candelabra
@@ -289,6 +290,7 @@ export class Classroom {
 
     // Room shell, desks and sconces are fixed — batch them
     this.mergeStats = mergeStatics(this.group, { cellSize: 60 });
+    applyRampToonShader(this.group, { strength: 0.78 });
 
     scene.add(this.group);
   }
@@ -406,6 +408,7 @@ export class MovingStair {
     // Merge inside the pivot: the steps are rigid relative to it, so the
     // whole flight becomes two draw calls and still swings as one piece.
     mergeStatics(this.pivot, { cellSize: 1e6 });
+    applyRampToonShader(this.group, { strength: 0.78 });
 
     scene.add(this.group);
   }

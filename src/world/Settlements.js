@@ -8,6 +8,7 @@ import {
   getBuildingAssetManager,
 } from './BuildingAssets.js';
 import { createBillboard } from './Billboards.js';
+import { applyRampToonShader } from '../core/ToonShaders.js';
 
 // Two hand-placed landmarks that give the valley somewhere to go:
 //   Mirefall — a lakeside hamlet of thatched cottages, dock and well.
@@ -44,6 +45,7 @@ export class Settlements {
     // Cottages and standing stones never move: batch each cluster down to a
     // few draw calls. The cell size keeps village and ruin separately cullable.
     this.mergeStats = mergeStatics(this.group, { cellSize: 60 });
+    applyRampToonShader(this.group, { strength: 0.80 });
     scene.add(this.group);
   }
 

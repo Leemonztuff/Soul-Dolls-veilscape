@@ -55,8 +55,8 @@ export class MobileControls {
           overflow: hidden;
           z-index: 40;
           pointer-events: none;
-          color: #e8f0fa;
-          font-family: system-ui, -apple-system, sans-serif;
+          color: #f1e6c8;
+          font-family: 'Pixelify Sans', sans-serif;
           user-select: none;
           -webkit-user-select: none;
           touch-action: none;
@@ -80,10 +80,10 @@ export class MobileControls {
           bottom: max(22px, env(safe-area-inset-bottom));
           width: 128px;
           height: 128px;
-          border: 2px solid rgba(190, 210, 240, 0.28);
+          border: 2px solid #a67f46;
           border-radius: 50%;
-          background: rgba(8, 14, 28, 0.38);
-          box-shadow: inset 0 0 24px rgba(0, 0, 0, 0.35);
+          background: rgba(20, 17, 28, 0.55);
+          box-shadow: inset 0 0 24px rgba(11, 9, 14, 0.65);
         }
         #mc-stick-knob {
           position: absolute;
@@ -92,15 +92,15 @@ export class MobileControls {
           width: 54px;
           height: 54px;
           margin: -27px 0 0 -27px;
-          border: 2px solid rgba(230, 240, 255, 0.55);
+          border: 2px solid #f4d072;
           border-radius: 50%;
           background: radial-gradient(circle at 35% 30%,
-            rgba(210, 230, 255, 0.78), rgba(90, 120, 170, 0.55));
-          box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+            rgba(241, 230, 200, 0.85), rgba(166, 127, 70, 0.72));
+          box-shadow: 0 4px 16px rgba(11, 9, 14, 0.65);
         }
         #mc-stick-base.active #mc-stick-knob {
           background: radial-gradient(circle at 35% 30%,
-            rgba(240, 248, 255, 0.96), rgba(120, 160, 220, 0.72));
+            rgba(255, 249, 239, 0.96), rgba(232, 184, 74, 0.85));
         }
         #mc-look-zone {
           position: absolute;
@@ -133,7 +133,7 @@ export class MobileControls {
         .mc-util {
           appearance: none;
           -webkit-appearance: none;
-          color: #e8f0fa;
+          color: #f1e6c8;
           font: inherit;
           cursor: pointer;
         }
@@ -145,28 +145,47 @@ export class MobileControls {
           align-items: center;
           justify-content: center;
           gap: 2px;
-          border: 1.5px solid rgba(200, 220, 245, 0.42);
+          border: 2px solid #a67f46;
           border-radius: 50%;
-          background: rgba(10, 16, 30, 0.66);
-          box-shadow: 0 3px 14px rgba(0, 0, 0, 0.4);
-          font-size: 11px;
+          background-color: #14111c;
+          background-size: cover;
+          background-position: center;
+          box-shadow: 2px 2px 0px #0b090e;
+          font-family: 'Silkscreen', monospace;
+          font-size: 9px;
           letter-spacing: 0.4px;
+          position: relative;
+          overflow: hidden;
         }
         .mc-btn .g { font-size: 18px; line-height: 1; }
+        .mc-btn.has-icon {
+          justify-content: flex-end;
+          border-radius: 0;
+          padding: 0;
+        }
+        .mc-btn.has-icon .lbl {
+          width: 100%;
+          text-align: center;
+          background: rgba(11, 9, 14, 0.84);
+          color: #f4d072;
+          padding: 2px 0;
+          font-size: 8.5px;
+          line-height: 1.1;
+        }
         .mc-btn.primary {
           width: 68px;
           height: 68px;
-          border-color: rgba(160, 200, 255, 0.58);
-          background: rgba(40, 70, 130, 0.76);
+          border-color: #e8b84a;
+          background-color: #24123a;
         }
-        .mc-btn.ward { border-color: rgba(120, 190, 255, 0.68); }
+        .mc-btn.ward { border-color: #5fe4d3; }
         .mc-btn:active,
         .mc-btn.held,
         .mc-spell:active,
         .mc-util:active,
         .mc-util.held {
-          border-color: rgba(225, 238, 255, 0.9);
-          background: rgba(65, 105, 175, 0.84);
+          border-color: #f4d072;
+          background-color: #3c1c6f;
           transform: scale(0.94);
         }
         #mc-actions .mc-jump { grid-column: 3; grid-row: 1; }
@@ -181,7 +200,7 @@ export class MobileControls {
           bottom: max(8px, env(safe-area-inset-bottom));
           display: flex;
           max-width: calc(100vw - env(safe-area-inset-left) - env(safe-area-inset-right) - 12px);
-          gap: 4px;
+          gap: 6px;
           padding: 4px 8px;
           overflow-x: auto;
           pointer-events: auto;
@@ -191,21 +210,33 @@ export class MobileControls {
         #mc-spells::-webkit-scrollbar { display: none; }
         .mc-spell {
           display: flex;
-          min-width: 44px;
-          width: 44px;
-          height: 48px;
+          min-width: 50px;
+          width: 50px;
+          height: 52px;
           flex: 0 0 auto;
           flex-direction: column;
           align-items: center;
-          justify-content: center;
-          gap: 1px;
-          padding: 0 6px;
-          border: 1px solid rgba(190, 210, 240, 0.42);
-          border-radius: 12px;
-          background: rgba(8, 12, 24, 0.76);
-          font-size: 10px;
+          justify-content: flex-end;
+          padding: 0;
+          border: 2px solid #a67f46;
+          border-radius: 0;
+          background-color: #14111c;
+          background-size: cover;
+          background-position: center;
+          box-shadow: 2px 2px 0px #0b090e;
+          font-family: 'Silkscreen', monospace;
+          font-size: 8.5px;
+          color: #f4d072;
+          overflow: hidden;
         }
-        .mc-spell .g { font-size: 16px; line-height: 1; }
+        .mc-spell .lbl {
+          width: 100%;
+          text-align: center;
+          background: rgba(11, 9, 14, 0.84);
+          padding: 2px 0;
+          line-height: 1.1;
+          text-shadow: 0 1px 2px #000;
+        }
         #mc-utils {
           position: absolute;
           top: max(54px, calc(env(safe-area-inset-top) + 48px));
@@ -223,12 +254,15 @@ export class MobileControls {
           align-items: center;
           justify-content: center;
           gap: 1px;
-          border: 1px solid rgba(180, 200, 230, 0.38);
-          border-radius: 12px;
-          background: rgba(8, 14, 28, 0.6);
-          font-size: 10px;
+          border: 2px solid #a67f46;
+          border-radius: 0;
+          background: #14111c;
+          box-shadow: 2px 2px 0px #0b090e;
+          font-family: 'Silkscreen', monospace;
+          font-size: 9px;
+          color: #f1e6c8;
         }
-        .mc-util .g { font-size: 15px; }
+        .mc-util .g { font-size: 15px; color: #e8b84a; }
         #mobile-controls.suspended #mc-stick-zone,
         #mobile-controls.suspended #mc-look-zone,
         #mobile-controls.suspended #mc-actions,
@@ -274,9 +308,9 @@ export class MobileControls {
           text-align: center;
         }
         html.touch-ui #hud #title {
-          top: max(10px, env(safe-area-inset-top));
-          font-size: 16px;
-          letter-spacing: 6px;
+          top: max(12px, env(safe-area-inset-top));
+          font-size: 22px;
+          letter-spacing: 5px;
         }
         html.touch-ui #hud #clock,
         html.touch-ui #hud #shards {
@@ -365,25 +399,24 @@ export class MobileControls {
           .mc-util {
             width: 38px;
             height: 38px;
-            border-radius: 10px;
+            border-radius: 0;
             font-size: 8px;
           }
           .mc-util .g { font-size: 13px; }
           #mc-spells {
             max-width: calc(100vw - env(safe-area-inset-left) - env(safe-area-inset-right) - 8px);
             bottom: max(4px, env(safe-area-inset-bottom));
-            gap: 3px;
+            gap: 4px;
             padding-inline: 4px;
           }
           .mc-spell {
-            min-width: 42px;
-            width: 42px;
+            min-width: 44px;
+            width: 44px;
             height: 46px;
-            padding-inline: 3px;
-            border-radius: 10px;
-            font-size: 8px;
+            padding: 0;
+            border-radius: 0;
+            font-size: 7.5px;
           }
-          .mc-spell .g { font-size: 14px; }
           #mc-look-zone::after { display: none; }
           html.touch-ui #hud #bars {
             left: max(12px, env(safe-area-inset-left));
@@ -564,18 +597,18 @@ export class MobileControls {
         <button type="button" class="mc-btn mc-dodge" data-press="KeyQ"><span class="g">⇢</span>dodge</button>
         <button type="button" class="mc-btn mc-jump" data-press="Space"><span class="g">↑</span>jump</button>
         <button type="button" class="mc-btn mc-sprint" data-hold="ShiftLeft"><span class="g">≫</span>run</button>
-        <button type="button" class="mc-btn mc-ward ward" data-hold="KeyX"><span class="g">◈</span>ward</button>
-        <button type="button" class="mc-btn mc-attack primary" data-press="KeyZ"><span class="g">✦</span>bolt</button>
+        <button type="button" class="mc-btn mc-ward ward has-icon" data-hold="KeyX" style="background-image:url('/assets/icons/spell_holy_divineprotection.jpg')"><span class="lbl">ward</span></button>
+        <button type="button" class="mc-btn mc-attack primary has-icon" data-press="KeyZ" style="background-image:url('/assets/icons/spell_arcane_blast.jpg')"><span class="lbl">bolt</span></button>
       </div>
 
       <div id="mc-spells">
-        <button type="button" class="mc-spell" data-press="KeyE"><span class="g">≋</span>push</button>
-        <button type="button" class="mc-spell" data-press="KeyR"><span class="g">❋</span>ember</button>
-        <button type="button" class="mc-spell" data-press="KeyC"><span class="g">❆</span>frost</button>
-        <button type="button" class="mc-spell" data-press="KeyV"><span class="g">⌖</span>lift</button>
-        <button type="button" class="mc-spell" data-press="KeyT"><span class="g">✶</span>ult</button>
-        <button type="button" class="mc-spell" data-press="KeyB"><span class="g">✸</span>oath</button>
-        <button type="button" class="mc-spell" data-press="KeyN"><span class="g">⚱</span>tithe</button>
+        <button type="button" class="mc-spell" data-press="KeyE" style="background-image:url('/assets/icons/spell_nature_cyclone.jpg')"><span class="lbl">push</span></button>
+        <button type="button" class="mc-spell" data-press="KeyR" style="background-image:url('/assets/icons/spell_fire_immolation.jpg')"><span class="lbl">ember</span></button>
+        <button type="button" class="mc-spell" data-press="KeyC" style="background-image:url('/assets/icons/spell_frost_frostbolt02.jpg')"><span class="lbl">frost</span></button>
+        <button type="button" class="mc-spell" data-press="KeyV" style="background-image:url('/assets/icons/spell_nature_swiftness.jpg')"><span class="lbl">lift</span></button>
+        <button type="button" class="mc-spell" data-press="KeyT" style="background-image:url('/assets/icons/spell_shadow_shadowfury.jpg')"><span class="lbl">ult</span></button>
+        <button type="button" class="mc-spell" data-press="KeyB" style="background-image:url('/assets/icons/spell_holy_blessingofprotection.jpg')"><span class="lbl">oath</span></button>
+        <button type="button" class="mc-spell" data-press="KeyN" style="background-image:url('/assets/icons/spell_shadow_lifedrain.jpg')"><span class="lbl">tithe</span></button>
       </div>
     `;
 

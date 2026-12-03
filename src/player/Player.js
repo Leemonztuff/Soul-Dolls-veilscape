@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { WizardModel } from './WizardModel.js';
+import { createDefaultPlayerAdapter } from './PlayerAssets.js';
+import { enableOutlineLayer } from '../core/ToonShaders.js';
 import {
   SWIM_LEVEL_OFFSET, shouldStartSwim, canToggleFlight, breakFlightOnHit,
   canStartClimb, shouldMantle, shouldReleaseAtGround, locomotionMode,
@@ -34,7 +36,9 @@ export class Player {
     this.camera = camera;
 
     this._proceduralModel = new WizardModel({}, { broom: true });
+    this._defaultModelAdapter = null;
     this.model = this._proceduralModel;
+    enableOutlineLayer(this.model.root, true);
     scene.add(this.model.root);
 
     this.position = new THREE.Vector3(PLAYER_START.x, 0, PLAYER_START.z);
@@ -61,24 +65,41 @@ export class Player {
     this._right = new THREE.Vector3();
   }
 
-  applyCustomModel(modelStore) {
-    const adapter = modelStore?.createAdapter?.('player', { broom: true });
-    if (this.model && this.model !== this._proceduralModel) {
+  _swapModel(nextModel) {
+    if (!nextModel || this.model === nextModel) return;
+    if (this.model) {
       this.scene.remove(this.model.root);
-      this.model.dispose?.();
-    } else if (this.model === this._proceduralModel && adapter) {
-      this.scene.remove(this._proceduralModel.root);
+      if (this.model !== this._proceduralModel && this.model !== this._defaultModelAdapter) {
+        this.model.dispose?.();
+      }
     }
-
-    if (adapter) {
-      this.model = adapter;
-      this.scene.add(this.model.root);
-    } else {
-      this.model = this._proceduralModel;
-      if (!this.model.root.parent) this.scene.add(this.model.root);
-    }
+    this.model = nextModel;
+    enableOutlineLayer(this.model.root, true);
+    if (!this.model.root.parent) this.scene.add(this.model.root);
     this.model.root.position.copy(this.position);
     this.model.root.rotation.y = this.facing;
+  }
+
+  async loadDefaultModel(assetManager = null, modelStore = null, onApplied = null) {
+    const adapter = await createDefaultPlayerAdapter(assetManager, { broom: true });
+    if (!adapter) return null;
+    this._defaultModelAdapter = adapter;
+    if (!modelStore?.hasSlot?.('player')) {
+      this._swapModel(adapter);
+      onApplied?.();
+    }
+    return adapter;
+  }
+
+  applyCustomModel(modelStore) {
+    const adapter = modelStore?.createAdapter?.('player', { broom: true });
+    if (adapter) {
+      this._swapModel(adapter);
+    } else if (this._defaultModelAdapter) {
+      this._swapModel(this._defaultModelAdapter);
+    } else {
+      this._swapModel(this._proceduralModel);
+    }
   }
 
   get isDodging() { return this.dodgeTimer > 0; }

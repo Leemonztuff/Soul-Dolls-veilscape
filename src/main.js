@@ -182,6 +182,9 @@ modelStore.subscribe((slotId) => {
   }
 });
 modelStore.hydrate();
+player.loadDefaultModel(engine.assetManager, modelStore, () => {
+  equipment.equip(equipment.equipped.robe);
+});
 quests.onReward = (xp) => {
   progression.addXp(xp, 'quest');
   karma.praise(18, 'quest');
