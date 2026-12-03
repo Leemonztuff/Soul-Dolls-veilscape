@@ -219,7 +219,10 @@ export class Terrain {
     // nearby sectors can load/unload without leaving holes at the horizon.
     scene.add(this._buildFarMesh(4));
 
-    scene.add(this.buildPathRibbon(seed));
+    // The 3D path ribbon is replaced by the Wesnoth road tiles when the hex
+    // skin is active; it comes back with the original material.
+    this.pathRibbon = this.buildPathRibbon(seed);
+    scene.add(this.pathRibbon);
   }
 
   _createMaterial() {
@@ -628,6 +631,7 @@ float tNoise(vec2 p) {
     this.material.map = texture;
     this.material.needsUpdate = true;
     if (this._shader) this._shader.uniforms.uHexBlend.value = blend;
+    if (this.pathRibbon) this.pathRibbon.visible = false;
   }
 
   setHexBlend(blend) {
@@ -644,6 +648,7 @@ float tNoise(vec2 p) {
       this.material.needsUpdate = true;
     }
     if (this._shader) this._shader.uniforms.uHexBlend.value = 0;
+    if (this.pathRibbon) this.pathRibbon.visible = true;
   }
 
   // Draped dirt ribbon following all PATH_SEGMENTS in the network
