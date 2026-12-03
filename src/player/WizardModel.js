@@ -1,6 +1,12 @@
 import * as THREE from 'three';
 import { mergeStatics } from '../util/mergeStatics.js';
 import { applyAnimeCharacterShader, enableOutlineLayer } from '../core/ToonShaders.js';
+import {
+  CAST_DURATION,
+  broomFlight,
+  castCurve,
+  walkGait,
+} from './characterAnimation.js';
 
 // Procedural robed apprentice: articulated Object3D rig with code-driven
 // animation states (idle, walk, run, jump, fall, dodge, cast). Placeholder
@@ -271,36 +277,45 @@ export class WizardModel {
     const lerp = THREE.MathUtils.lerp;
     const damp = (cur, tgt, rate) => lerp(cur, tgt, 1 - Math.exp(-rate * dt));
 
-    if (this._castTimer > 0) this._castTimer -= dt;
+    if (this._castTimer > 0) this._castTimer = Math.max(0, this._castTimer - dt);
     const casting = this._castTimer > 0;
 
     if (state.mode === 'move' || state.mode === 'idle') {
-      const swing = Math.sin(p) * (0.25 + s * 0.65);
-      const bounce = Math.abs(Math.cos(p)) * 0.05 * s;
-      this.hips.position.y = 0.95 + bounce - s * 0.03;
-      this.hips.rotation.x = damp(this.hips.rotation.x, s * 0.12, 10);
-      this.legL.hip.rotation.x = damp(this.legL.hip.rotation.x, swing, 18);
-      this.legR.hip.rotation.x = damp(this.legR.hip.rotation.x, -swing, 18);
-      this.legL.knee.rotation.x = damp(this.legL.knee.rotation.x, Math.max(0, -Math.sin(p)) * 0.9 * s, 18);
-      this.legR.knee.rotation.x = damp(this.legR.knee.rotation.x, Math.max(0, Math.sin(p)) * 0.9 * s, 18);
+      const moving = s > 0.03;
+      const gait = walkGait(p, moving ? s : 0);
+
+      this.hips.position.y = 0.95 + gait.bounce - s * 0.02;
+      this.hips.rotation.x = damp(this.hips.rotation.x, gait.hipPitch, 10);
+      this.hips.rotation.y = damp(this.hips.rotation.y, moving ? gait.hipYaw : 0, 12);
+      this.hips.rotation.z = damp(this.hips.rotation.z, moving ? gait.hipSway : 0, 10);
+
+      this.legL.hip.rotation.x = damp(this.legL.hip.rotation.x, moving ? gait.legL : 0, 18);
+      this.legR.hip.rotation.x = damp(this.legR.hip.rotation.x, moving ? gait.legR : 0, 18);
+      this.legL.knee.rotation.x = damp(this.legL.knee.rotation.x, moving ? gait.kneeL : 0.04, 18);
+      this.legR.knee.rotation.x = damp(this.legR.knee.rotation.x, moving ? gait.kneeR : 0.04, 18);
+      this.legL.hip.rotation.z = damp(this.legL.hip.rotation.z, -0.03, 12);
+      this.legR.hip.rotation.z = damp(this.legR.hip.rotation.z, 0.03, 12);
 
       if (!casting) {
-        this.armL.shoulder.rotation.x = damp(this.armL.shoulder.rotation.x, -swing * 0.8, 15);
-        this.armR.shoulder.rotation.x = damp(this.armR.shoulder.rotation.x, swing * 0.8, 15);
-        this.armL.elbow.rotation.x = damp(this.armL.elbow.rotation.x, -0.25 - s * 0.3, 12);
-        this.armR.elbow.rotation.x = damp(this.armR.elbow.rotation.x, -0.25 - s * 0.3, 12);
+        this.armL.shoulder.rotation.x = damp(this.armL.shoulder.rotation.x, moving ? gait.armL : 0, 15);
+        this.armR.shoulder.rotation.x = damp(this.armR.shoulder.rotation.x, moving ? gait.armR : 0, 15);
+        this.armL.elbow.rotation.x = damp(this.armL.elbow.rotation.x, moving ? gait.elbowL : -0.25, 12);
+        this.armR.elbow.rotation.x = damp(this.armR.elbow.rotation.x, moving ? gait.elbowR : -0.25, 12);
       }
       // Idle breathing
-      if (s < 0.05) {
+      if (!moving) {
         this.torso.rotation.x = Math.sin(p * 0.35) * 0.02;
+        this.torso.rotation.z = damp(this.torso.rotation.z, Math.sin(p * 0.25) * 0.015, 8);
         this.torso.position.y = Math.sin(p * 0.7) * 0.008;
       } else {
-        this.torso.rotation.x = damp(this.torso.rotation.x, 0.05 * s, 8);
+        this.torso.rotation.x = damp(this.torso.rotation.x, gait.torsoPitch, 8);
+        this.torso.rotation.z = damp(this.torso.rotation.z, gait.torsoTilt, 10);
       }
       // Skirt + cape sway
-      this.skirt.rotation.x = damp(this.skirt.rotation.x, s * 0.22, 10);
-      this.skirt.rotation.z = Math.sin(p) * 0.06 * s;
+      this.skirt.rotation.x = damp(this.skirt.rotation.x, moving ? 0.14 + s * 0.2 : 0, 10);
+      this.skirt.rotation.z = damp(this.skirt.rotation.z, moving ? gait.hipSway * 0.8 : Math.sin(p * 0.3) * 0.02, 9);
       this.cape.rotation.x = damp(this.cape.rotation.x, 0.12 + s * 0.55 + Math.sin(p * 2) * 0.05 * s, 8);
+      this.cape.rotation.z = damp(this.cape.rotation.z, moving ? gait.hipSway * 0.7 : 0, 8);
     } else if (state.mode === 'air') {
       const rising = (state.airV ?? 0) > 0;
       this.legL.hip.rotation.x = damp(this.legL.hip.rotation.x, rising ? -0.5 : -0.15, 8);
@@ -350,33 +365,40 @@ export class WizardModel {
       this.skirt.rotation.x = damp(this.skirt.rotation.x, -0.35, 7);
       this.cape.rotation.x = damp(this.cape.rotation.x, 0.35, 6);
     } else if (state.mode === 'fly') {
-      // Riding: seated astride the shaft, both hands out on the handle ahead,
-      // knees folded back over the footrests. Speed tips the whole body down
-      // over the broom rather than changing the grip.
-      const s01 = state.speed01 ?? 0;
-      const lean = 0.3 + s01 * 0.42;
-      this.hips.rotation.x = damp(this.hips.rotation.x, lean, 5);
+      // Riding: seated astride the shaft, both hands on the handle ahead,
+      // knees folded back over the footrests. Speed tips the body over the
+      // broom while vertical velocity tilts the broom, not the whole rig.
+      const fly = broomFlight(p, state.speed01 ?? 0, state.airV ?? 0);
+      this.hips.rotation.x = damp(this.hips.rotation.x, fly.hipPitch, 5);
+      this.hips.rotation.y = damp(this.hips.rotation.y, 0, 5);
+      this.hips.rotation.z = damp(this.hips.rotation.z, 0, 5);
       // Sitting, so the whole body drops onto the shaft
-      this.hips.position.y = damp(this.hips.position.y, 0.86, 6);
-      // The broom stays nearer level than the rider: leaning into speed tips
-      // the body over the handle, it does not point the broom at the ground
-      if (this.broom) this.broom.rotation.x = damp(this.broom.rotation.x, -lean * 0.6, 5);
-      // Both arms reach forward and down to the handle
-      for (const arm of [this.armL, this.armR]) {
-        arm.shoulder.rotation.x = damp(arm.shoulder.rotation.x, -1.05 - s01 * 0.15, 7);
-        arm.elbow.rotation.x = damp(arm.elbow.rotation.x, -0.5, 7);
+      this.hips.position.y = damp(this.hips.position.y, 0.95 + fly.hipY, 6);
+      // The broom stays closer to level: climbs lift the nose, dives drop it.
+      if (this.broom) {
+        this.broom.rotation.x = damp(this.broom.rotation.x, fly.broomPitch, 5);
+        this.broom.position.y = damp(this.broom.position.y, -0.26 + fly.broomLift, 5);
       }
-      this.armL.shoulder.rotation.z = damp(this.armL.shoulder.rotation.z, -0.2, 7);
-      this.armR.shoulder.rotation.z = damp(this.armR.shoulder.rotation.z, 0.2, 7);
-      // Astride: thighs forward across the seat, shins folded back under it
-      this.legL.hip.rotation.x = damp(this.legL.hip.rotation.x, -1.25, 6);
-      this.legR.hip.rotation.x = damp(this.legR.hip.rotation.x, -1.2, 6);
-      this.legL.knee.rotation.x = damp(this.legL.knee.rotation.x, 1.5 + Math.sin(p * 0.5) * 0.05, 6);
-      this.legR.knee.rotation.x = damp(this.legR.knee.rotation.x, 1.55 - Math.sin(p * 0.5) * 0.05, 6);
-      this.skirt.rotation.x = damp(this.skirt.rotation.x, -0.15, 5);
-      this.cape.rotation.x = damp(this.cape.rotation.x, -0.35 - s01 * 0.5 + Math.sin(p * 1.4) * 0.12, 5);
+      for (const arm of [this.armL, this.armR]) {
+        arm.shoulder.rotation.x = damp(arm.shoulder.rotation.x, fly.armL, 7);
+        arm.elbow.rotation.x = damp(arm.elbow.rotation.x, fly.elbowL, 7);
+      }
+      this.armL.shoulder.rotation.z = damp(this.armL.shoulder.rotation.z, fly.armOutL, 7);
+      this.armR.shoulder.rotation.z = damp(this.armR.shoulder.rotation.z, fly.armOutR, 7);
+      // Astride: thighs forward and open across the seat, shins folded back.
+      this.legL.hip.rotation.x = damp(this.legL.hip.rotation.x, fly.thighL, 6);
+      this.legR.hip.rotation.x = damp(this.legR.hip.rotation.x, fly.thighR, 6);
+      this.legL.hip.rotation.z = damp(this.legL.hip.rotation.z, fly.thighOutL, 6);
+      this.legR.hip.rotation.z = damp(this.legR.hip.rotation.z, fly.thighOutR, 6);
+      this.legL.knee.rotation.x = damp(this.legL.knee.rotation.x, fly.kneeL, 6);
+      this.legR.knee.rotation.x = damp(this.legR.knee.rotation.x, fly.kneeR, 6);
+      this.skirt.rotation.x = damp(this.skirt.rotation.x, -0.2, 5);
+      this.skirt.rotation.z = damp(this.skirt.rotation.z, 0, 5);
+      this.cape.rotation.x = damp(this.cape.rotation.x, -0.42 - fly.s * 0.45 + fly.hover * 4, 5);
+      this.cape.rotation.z = damp(this.cape.rotation.z, fly.hover * 1.5, 5);
       // Head up, watching where the broom is going
-      this.neck.rotation.x = damp(this.neck.rotation.x, -0.3 - lean * 0.5, 6);
+      this.neck.rotation.x = damp(this.neck.rotation.x, fly.neckPitch, 6);
+      this.neck.rotation.y = damp(this.neck.rotation.y, 0, 6);
     } else if (state.mode === 'swim') {
       // Prone glide: body pitched forward, alternating strokes, flutter kicks
       this.hips.rotation.x = damp(this.hips.rotation.x, 1.25, 6);
@@ -433,17 +455,25 @@ export class WizardModel {
       if (this.broom.visible) this.broom.scale.setScalar(this._broomT);
     }
 
-    // Casting overrides right arm: thrust wand forward
+    // Casting overrides right arm: wind-up, snap forward, settle quickly
     if (casting) {
-      const t = 1 - this._castTimer / 0.35;
-      const thrust = Math.sin(Math.min(t * Math.PI, Math.PI));
-      this.armR.shoulder.rotation.x = -1.5 * thrust - 0.1;
-      this.armR.elbow.rotation.x = -0.15;
+      const cast = castCurve(1 - this._castTimer / CAST_DURATION);
+      const thrust = cast.thrust;
+      this.armR.shoulder.rotation.x = -1.45 * thrust - 0.08 - cast.windup * 0.35;
+      this.armR.shoulder.rotation.z = damp(this.armR.shoulder.rotation.z, 0.1 - cast.windup * 0.08, 12);
+      this.armR.elbow.rotation.x = -0.14 * thrust - 0.1;
+      this.torso.rotation.y = damp(this.torso.rotation.y, -0.14 * thrust, 10);
+      this.armL.shoulder.rotation.x = damp(
+        this.armL.shoulder.rotation.x,
+        -0.32 - cast.windup * 0.45 + thrust * 0.1,
+        12,
+      );
+      this.armL.elbow.rotation.x = damp(this.armL.elbow.rotation.x, -0.6 - cast.windup * 0.25, 12);
     }
   }
 
   triggerCast() {
-    this._castTimer = 0.35;
+    this._castTimer = CAST_DURATION;
   }
 
   dispose() {

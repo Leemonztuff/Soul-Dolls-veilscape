@@ -2,6 +2,12 @@ import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { collectSkeletonBones, mapSkeletonBones, matchAnimationClips } from './BoneMapper.js';
 import { applyAnimeCharacterShader, applyRampToonShader, enableOutlineLayer } from '../core/ToonShaders.js';
+import {
+  CAST_DURATION,
+  broomFlight,
+  castCurve,
+  walkGait,
+} from '../player/characterAnimation.js';
 
 // Adaptador en tiempo de ejecución para que cualquier modelo GLB/GLTF/auto-rigged
 // implemente el mismo contrato que `WizardModel` en Veilspire:
@@ -129,6 +135,7 @@ export class RiggedModelAdapter {
         this.broom.position.y = Math.max(0.28, hipsPos.y - 0.11);
         this.broom.position.z = hipsPos.z + 0.06;
       }
+      this._broomRestY = this.broom.position.y;
       this.root.add(this.broom);
     }
 
@@ -265,7 +272,7 @@ export class RiggedModelAdapter {
   }
 
   triggerCast() {
-    this._castTimer = 0.38;
+    this._castTimer = CAST_DURATION;
   }
 
   _playClipForState(mode, speed01) {
@@ -320,7 +327,7 @@ export class RiggedModelAdapter {
         this.modelNode.rotation.x = (state.dodgeT ?? 0) * Math.PI * 2;
       }
       if (casting) {
-        const pulse = 1 + Math.sin((1 - this._castTimer / 0.38) * Math.PI) * 0.14;
+        const pulse = 1 + castCurve(1 - this._castTimer / CAST_DURATION).thrust * 0.18;
         this.modelNode.scale.setScalar(pulse);
       } else {
         this.modelNode.scale.setScalar(1);
@@ -337,10 +344,13 @@ export class RiggedModelAdapter {
     let spineRx = 0;
     let spineRy = 0;
     let neckRx = 0;
+    let spineRz = 0;
     let legLRx = 0;
     let legRRx = 0;
     let kneeLRx = 0;
     let kneeRRx = 0;
+    let legLRz = 0;
+    let legRRz = 0;
     let armLRx = 0;
     let armRRx = 0;
     let armLRz = -this._armRestDropL;
@@ -350,24 +360,27 @@ export class RiggedModelAdapter {
 
     if (mode === 'move' || mode === 'idle') {
       const moving = mode === 'move' && s > 0.03;
-      const swing = moving ? Math.sin(p) * (0.25 + s * 0.62) : 0;
-      const bounce = moving ? Math.abs(Math.cos(p)) * 0.045 * s : Math.sin(p * 0.45) * 0.008;
+      const gait = walkGait(p, moving ? s : 0);
+      const idleBreath = moving ? 0 : Math.sin(p * 0.45);
 
-      hipY = d('hipY', bounce - s * 0.02, 14);
-      hipRx = d('hipRx', s * 0.08, 10);
-      hipRy = d('hipRy', moving ? Math.cos(p) * 0.08 * s : 0, 12);
-      spineRx = d('spineRx', moving ? 0.07 * s : Math.sin(p * 0.45) * 0.025, 8);
-      spineRy = d('spineRy', moving ? -Math.cos(p) * 0.1 * s : Math.sin(p * 0.25) * 0.03, 10);
+      hipY = d('hipY', gait.bounce - s * 0.02, 14);
+      hipRx = d('hipRx', gait.hipPitch, 10);
+      hipRy = d('hipRy', moving ? gait.hipYaw : 0, 12);
+      spineRx = d('spineRx', moving ? gait.torsoPitch : idleBreath * 0.025, 8);
+      spineRy = d('spineRy', moving ? gait.hipYaw * 0.55 : idleBreath * 0.02, 10);
+      spineRz = d('spineRz', moving ? gait.torsoTilt : Math.sin(p * 0.45) * 0.015, 10);
 
-      legLRx = d('legLRx', -swing, 16);
-      legRRx = d('legRRx', swing, 16);
-      kneeLRx = d('kneeLRx', moving ? Math.max(0, Math.sin(p)) * 0.85 * s : 0.04, 16);
-      kneeRRx = d('kneeRRx', moving ? Math.max(0, -Math.sin(p)) * 0.85 * s : 0.04, 16);
+      legLRx = d('legLRx', moving ? gait.legL : 0, 16);
+      legRRx = d('legRRx', moving ? gait.legR : 0, 16);
+      kneeLRx = d('kneeLRx', moving ? gait.kneeL : 0.04, 16);
+      kneeRRx = d('kneeRRx', moving ? gait.kneeR : 0.04, 16);
 
-      armLRx = d('armLRx', swing * 0.72, 14);
-      armRRx = d('armRRx', -swing * 0.72, 14);
-      elbowLRx = d('elbowLRx', -0.22 - s * 0.35, 12);
-      elbowRRx = d('elbowRRx', -0.22 - s * 0.35, 12);
+      armLRx = d('armLRx', moving ? gait.armL : 0, 14);
+      armRRx = d('armRRx', moving ? gait.armR : 0, 14);
+      armLRz = d('armLRz', -this._armRestDropL + 0.08, 10);
+      armRRz = d('armRRz', -this._armRestDropR - 0.08, 10);
+      elbowLRx = d('elbowLRx', moving ? gait.elbowL : -0.22, 12);
+      elbowRRx = d('elbowRRx', moving ? gait.elbowR : -0.22, 12);
     } else if (mode === 'air') {
       const rising = (state.airV ?? 0) > 0;
       hipY = d('hipY', 0, 10);
@@ -401,18 +414,29 @@ export class RiggedModelAdapter {
       kneeLRx = d('kneeLRx', 0.85, 8);
       kneeRRx = d('kneeRRx', 0.85, 8);
     } else if (mode === 'fly') {
-      const lean = 0.28 + s * 0.38;
-      hipY = d('hipY', -0.09, 6);
-      hipRx = d('hipRx', lean, 6);
-      neckRx = d('neckRx', -0.3 - lean * 0.5, 6);
-      armLRx = d('armLRx', -1.05 - s * 0.15, 7);
-      armRRx = d('armRRx', -1.05 - s * 0.15, 7);
-      elbowLRx = d('elbowLRx', -0.45, 7);
-      elbowRRx = d('elbowRRx', -0.45, 7);
-      legLRx = d('legLRx', -1.15, 6);
-      legRRx = d('legRRx', -1.15, 6);
-      kneeLRx = d('kneeLRx', 1.35, 6);
-      kneeRRx = d('kneeRRx', 1.35, 6);
+      const fly = broomFlight(p, s, state.airV ?? 0);
+      hipY = d('hipY', fly.hipY + fly.hover, 6);
+      hipRx = d('hipRx', fly.hipPitch, 6);
+      neckRx = d('neckRx', fly.neckPitch, 6);
+      armLRx = d('armLRx', fly.armL, 7);
+      armRRx = d('armRRx', fly.armR, 7);
+      armLRz = d('armLRz', -this._armRestDropL + fly.armOutL, 7);
+      armRRz = d('armRRz', -this._armRestDropR - fly.armOutR, 7);
+      elbowLRx = d('elbowLRx', fly.elbowL, 7);
+      elbowRRx = d('elbowRRx', fly.elbowR, 7);
+      legLRx = d('legLRx', fly.thighL, 6);
+      legRRx = d('legRRx', fly.thighR, 6);
+      legLRz = d('legLRz', fly.thighOutL, 6);
+      legRRz = d('legRRz', fly.thighOutR, 6);
+      kneeLRx = d('kneeLRx', fly.kneeL, 6);
+      kneeRRx = d('kneeRRx', fly.kneeR, 6);
+
+      if (this.broom) {
+        // The broom stays closer to level than the rider; climbing tips the
+        // nose up and diving drops it instead of pitching the whole rig down.
+        this.broom.rotation.x = d('broomRx', fly.broomPitch, 5);
+        this.broom.position.y = d('broomY', this._broomRestY + fly.broomLift, 5);
+      }
     } else if (mode === 'swim') {
       const stroke = Math.sin(p * 0.9);
       hipY = d('hipY', -0.35, 8);
@@ -436,11 +460,17 @@ export class RiggedModelAdapter {
     }
 
     if (casting) {
-      const ct = 1 - this._castTimer / 0.38;
-      const thrust = Math.sin(Math.min(ct * Math.PI, Math.PI));
-      armRRx = -1.55 * thrust - 0.15;
-      elbowRRx = -0.18;
-      spineRy -= 0.25 * thrust;
+      const cast = castCurve(1 - this._castTimer / CAST_DURATION);
+      const thrust = cast.thrust;
+      // Snap back, then drive the wand through the cast faster than before.
+      armRRx = -1.35 * thrust - 0.1 - cast.windup * 0.35;
+      armRRz = -this._armRestDropR - 0.12 * thrust;
+      elbowRRx = -0.12 * thrust - 0.1;
+      spineRy -= 0.22 * thrust;
+      spineRx -= 0.05 * thrust;
+      // Left hand closes on the wind-up and opens on release.
+      armLRx = -0.35 - cast.windup * 0.4 + thrust * 0.12;
+      elbowLRx = -0.55 - cast.windup * 0.2;
     }
 
     // Aplicar desplazamiento vertical de pelvis a lo largo de +Y del personaje
@@ -450,15 +480,15 @@ export class RiggedModelAdapter {
       this._applyCharEuler('hips', hipRx, hipRy, 0);
     }
 
-    this._applyCharEuler('spine1', spineRx * 0.35, spineRy * 0.35, 0);
-    this._applyCharEuler('spine2', spineRx * 0.35, spineRy * 0.35, 0);
-    this._applyCharEuler('chest', spineRx * 0.45, spineRy * 0.45, 0);
+    this._applyCharEuler('spine1', spineRx * 0.35, spineRy * 0.35, spineRz * 0.4);
+    this._applyCharEuler('spine2', spineRx * 0.35, spineRy * 0.35, spineRz * 0.4);
+    this._applyCharEuler('chest', spineRx * 0.45, spineRy * 0.45, spineRz * 0.55);
     this._applyCharEuler('neck', neckRx * 0.6, 0, 0);
     this._applyCharEuler('head', neckRx * 0.4, 0, 0);
 
-    this._applyCharEuler('thighL', legLRx, 0, 0);
+    this._applyCharEuler('thighL', legLRx, 0, legLRz);
     this._applyCharEuler('calfL', kneeLRx, 0, 0);
-    this._applyCharEuler('thighR', legRRx, 0, 0);
+    this._applyCharEuler('thighR', legRRx, 0, legRRz);
     this._applyCharEuler('calfR', kneeRRx, 0, 0);
 
     this._applyCharEuler('upperArmL', armLRx, 0, armLRz);
