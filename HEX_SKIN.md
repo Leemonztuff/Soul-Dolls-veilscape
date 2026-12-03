@@ -66,5 +66,10 @@ como `GPL-2.0-or-later`: ver `LICENSE` y `THIRD_PARTY_NOTICES.md`.
   mipmaps.
 - El detalle procedural de alta frecuencia sigue aplicándose encima para
   mantener relieve de cerca.
+- Móvil: `eco` mantiene 1024² para no castigar memoria, pero `low`/`mid` usan
+  2048² si la GPU lo soporta; además ya no se apaga del todo el detalle
+  procedural en perfil bajo, se reduce a ~35-55% para que el suelo no se lea
+  como un blur plano.
+- Si quieres forzar más resolución en un móvil potente, prueba `?perf=high`.
 - Si se quiere nitidez absoluta a ras de suelo, el siguiente paso serían
   texturas por chunk (ya hay streaming/LOD listo para recibirlas).

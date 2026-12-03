@@ -262,7 +262,9 @@ export class Terrain {
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uWet = { value: 0 };
       shader.uniforms.uSnow = { value: 0 };
-      shader.uniforms.uDetail = { value: isLowEndMobile() ? 0 : 1 };
+      // Never fully turn off the micro-detail: a soft amount still costs almost
+      // nothing and keeps low-tier ground from reading as a flat blur.
+      shader.uniforms.uDetail = { value: isLowEndMobile() ? 0.35 : 1 };
       shader.uniforms.uHexBlend = { value: this.hexBlend };
       this._shader = shader;
       shader.vertexShader = 'varying vec3 vTWorld;\n' + shader.vertexShader.replace(
@@ -295,14 +297,15 @@ float tNoise(vec2 p) {
         `#include <map_fragment>
         {
           vec2 sp = vTWorld.xz;
-          float v = uDetail > 0.5
-            ? (tNoise(sp * 1.7) * 0.45 + tNoise(sp * 0.31) * 0.55 - 0.5) * 0.16
+          float detail = clamp(uDetail, 0.0, 1.0);
+          float v = detail > 0.001
+            ? (tNoise(sp * 1.7) * 0.45 + tNoise(sp * 0.31) * 0.55 - 0.5) * 0.16 * detail
             : 0.0;
           diffuseColor.rgb *= (1.0 + v) * (1.0 - uWet * 0.3);
           // Snow settles on flatter, higher ground first
           if (uSnow > 0.001) {
             float cover = uSnow * smoothstep(-4.0, 14.0, vTWorld.y);
-            if (uDetail > 0.5) cover *= 0.75 + 0.25 * tNoise(sp * 0.6);
+            if (detail > 0.001) cover *= 0.75 + 0.25 * tNoise(sp * 0.6);
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.92, 0.94, 0.98), clamp(cover, 0.0, 0.95));
           }
         }`
@@ -623,7 +626,12 @@ float tNoise(vec2 p) {
   }
 
   setLowDetail(low) {
-    if (this._shader) this._shader.uniforms.uDetail.value = low ? 0 : 1;
+    if (!this._shader) return;
+    // Low detail still keeps a reduced micro-detail term; disabling it entirely
+    // made the hex ground read as a soft blur on mobile.
+    this._shader.uniforms.uDetail.value = low
+      ? (isLowEndMobile() ? 0.35 : 0.55)
+      : 1;
   }
 
   setWetness(w) {

@@ -6,14 +6,33 @@ import { buildHexBakePlan } from './HexBakePlan.js';
 import { bakeHexTexture, loadTileImages } from './HexTextureBaker.js';
 import { WESNOTH_TILE_ROOT } from './wesnothTiles.js';
 import { DEFAULT_HEX_SIZE, DEFAULT_HEX_WORLD_SIZE } from './HexGrid.js';
-import { isLowEndMobile } from '../util/deviceProfile.js';
+import { detectGpuProfile, getDeviceTier } from '../util/deviceProfile.js';
+
+/**
+ * Mobile phones used to get a 1024² world-sized bake, which is only ~15 texels
+ * per hex and reads as mush up close. `eco` still uses 1024², but `low`/`mid`
+ * get the sharper 2048² bake whenever the GPU advertises that size.
+ */
+export function chooseHexTextureTier({
+  deviceTier = getDeviceTier(),
+  maxTextureSize = detectGpuProfile().maxTextureSize,
+} = {}) {
+  const wanted = deviceTier === 'eco' ? 1024 : 2048;
+  return Math.max(512, Math.min(wanted, Math.floor(maxTextureSize)));
+}
+
+export function chooseHexAnisotropy({
+  maxAnisotropy = detectGpuProfile().maxAnisotropy,
+} = {}) {
+  return Math.max(1, Math.min(8, Math.floor(maxAnisotropy)));
+}
 
 export class HexTerrainSkin {
   constructor(terrain, {
     size = DEFAULT_HEX_SIZE,
     worldSize = DEFAULT_HEX_WORLD_SIZE,
     seed = terrain?.seed ?? 11,
-    resolution = isLowEndMobile() ? 1024 : 2048,
+    resolution = chooseHexTextureTier(),
     twoSided = false,
     styleOverrides = {},
     tileRoot = WESNOTH_TILE_ROOT,
@@ -78,7 +97,7 @@ export class HexTerrainSkin {
     texture.magFilter = THREE.LinearFilter;
     texture.minFilter = THREE.LinearMipmapLinearFilter;
     texture.generateMipmaps = true;
-    texture.anisotropy = 8;
+    texture.anisotropy = chooseHexAnisotropy();
     texture.needsUpdate = true;
 
     const previous = this.texture;
