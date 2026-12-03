@@ -100,6 +100,42 @@ export class World {
     }
   }
 
+  regenerate(rules) {
+    if (this.terrain && this.terrain.mesh) {
+      this.scene.remove(this.terrain.mesh);
+      this.terrain.mesh.geometry.dispose();
+      this.terrain.mesh.material.dispose();
+    }
+    if (this.vegetation && this.vegetation.group) {
+      this.scene.remove(this.vegetation.group);
+    }
+    this.terrain = new Terrain(this.scene, rules.seed, {
+      elevationScale: rules.elevationScale,
+      octaves: rules.octaves,
+    });
+    this.waterLevel = rules.waterLevel;
+    this.vegetation = new Vegetation(this.scene,
+      [
+        ...this.castle.buildingRects, ...this.settlements.buildingRects,
+        ...this.classroom.buildingRects, ...this.biomeLandmarks.buildingRects,
+        {
+          minX: CAVERN.x - CAVERN.r - 3, maxX: CAVERN.x + CAVERN.r + 3,
+          minZ: CAVERN.z - CAVERN.r - 3, maxZ: CAVERN.z + CAVERN.r + 10,
+        },
+      ],
+      [
+        ...this.settlements.clearings,
+        ...this.biomeLandmarks.clearings,
+        { x: CAVERN.x, z: CAVERN.z, r: CAVERN.r + 14 },
+      ],
+      rules.vegDensity
+    );
+    this.scene.add(this.vegetation.group);
+    if (this.assetManager) {
+      this.assetManager.markPersistent(this.terrain.mesh, this.vegetation.group);
+    }
+  }
+
   // Walkable height: terrain, raised by interior floors, the moving stair, and
   // the tops of box colliders you are already standing at or above (ledges).
   groundHeight(x, z, fromY = -Infinity) {

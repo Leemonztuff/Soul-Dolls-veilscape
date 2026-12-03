@@ -4,6 +4,7 @@ import { VILLAGE, RUINS } from '../world/Settlements.js';
 import { MOONSTONE_SANCTUARY, SUNKEN_WATCHTOWER, HERMIT_OVERLOOK } from '../world/BiomeLandmarks.js';
 import { CAVERN } from '../world/Cavern.js';
 import { BOSS_ARENA } from '../combat/Boss.js';
+import { BIOME_MAGICAL, BIOME_SWAMP } from '../world/Biomes.js';
 
 // Herramienta de visualización de datos y editor de reglas de generación procedimental.
 // Muestra un mapa de calor interactivo en tiempo real con elevaciones, biomas,
@@ -292,6 +293,7 @@ export class WorldGenStudioPanel {
     };
 
     el.querySelector('#wgs-apply-btn').onclick = () => {
+      this.onApply?.(this.rules);
       this.onToast?.('Reglas de generación procedimental aplicadas al mundo');
       this.toggle(false);
     };

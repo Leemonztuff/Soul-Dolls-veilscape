@@ -163,6 +163,10 @@ const studio = new ModelStudioPanel(container, modelStore, engine.input, (msg) =
 hud.onOpenStudio = () => studio.toggle();
 // Estudio de Generación Procedimental y Mapa de Calor (F4)
 const worldGenStudio = new WorldGenStudioPanel(container, world, (msg) => hud.toast(msg));
+worldGenStudio.onApply = (rules) => {
+  world.regenerate(rules);
+  hud.toast('Mundo regenerado con nuevas reglas procedimentales');
+};
 hud.onOpenWorldGen = () => worldGenStudio.toggle();
 modelStore.subscribe((slotId) => {
   if (slotId === 'player') {

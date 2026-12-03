@@ -47,7 +47,7 @@ export function canPlaceTreeAt(x, z, buildingRects = [], clearings = []) {
 }
 
 export class Vegetation {
-  constructor(scene, buildingRects = [], clearings = []) {
+  constructor(scene, buildingRects = [], clearings = [], vegDensityMultiplier = 1.0) {
     this.buildingRects = buildingRects;
     this.clearings = clearings;
     const inClearing = (x, z) =>
@@ -68,7 +68,7 @@ export class Vegetation {
     const mobile = prefersTouchLayout();
 
     // 1. Árboles en Billboard por Bioma
-    const MAX_TREES = lowEnd ? 350 : (mobile ? 600 : 900);
+    const MAX_TREES = Math.round((lowEnd ? 350 : (mobile ? 600 : 900)) * vegDensityMultiplier);
     let attempts = 0;
 
     while (this.treeSprites.length < MAX_TREES && attempts < MAX_TREES * 16) {
@@ -140,7 +140,7 @@ export class Vegetation {
     }
 
     // 3. Césped alto y flores en 2D (billboards distribuidos)
-    const GRASS_COUNT = lowEnd ? 1200 : (mobile ? 2200 : 4500);
+    const GRASS_COUNT = Math.round((lowEnd ? 1200 : (mobile ? 2200 : 4500)) * vegDensityMultiplier);
     this.grassSprites = [];
     const GRASS_TYPES = ['hierba_alta_clump.png', 'hierba_alta_flower.png', 'flower_patch.png'];
 

@@ -34,11 +34,13 @@ function mountainThresholdDistance(x, z) {
   return baseThreshold + passNW + passE + passS;
 }
 
-export function terrainHeight(x, z, seed = DEFAULT_TERRAIN_SEED) {
+export function terrainHeight(x, z, seed = DEFAULT_TERRAIN_SEED, options = {}) {
   const bioSeed = seed === DEFAULT_TERRAIN_SEED ? DEFAULT_BIOME_SEED : seed + 90;
+  const scale = options.elevationScale ?? 0.004;
+  const oct = options.octaves ?? 5;
 
   // Base rolling hills
-  let h = fbm2D(x * 0.004, z * 0.004, { octaves: 5, seed }) * 34 - 10;
+  let h = fbm2D(x * scale, z * scale, { octaves: oct, seed }) * 34 - 10;
 
   // Biome-specific elevation modification with continuous organic blending
   const bio = biomeAt(x, z, bioSeed);
@@ -48,7 +50,7 @@ export function terrainHeight(x, z, seed = DEFAULT_TERRAIN_SEED) {
   const distFromCenter = Math.hypot(x, z);
   const mountainStart = mountainThresholdDistance(x, z);
   const mountainMask = THREE.MathUtils.smoothstep(distFromCenter, mountainStart, mountainStart + 160);
-  h += ridgedFbm2D(x * 0.0035, z * 0.0035, { octaves: 5, seed: seed + 12 }) * 190 * mountainMask;
+  h += ridgedFbm2D(x * 0.0035, z * 0.0035, { octaves: oct, seed: seed + 12 }) * 190 * mountainMask;
 
   // Castle plateau: smooth raised disc (preserved exactly at original position and radius)
   const dCastle = Math.hypot(x - CASTLE_PLATEAU.x, z - CASTLE_PLATEAU.z);
@@ -137,7 +139,7 @@ export class Terrain {
 
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i), z = pos.getZ(i);
-      const h = terrainHeight(x, z, seed);
+      const h = terrainHeight(x, z, seed, options);
       pos.setY(i, h);
 
       // Query continuous biome weights
@@ -177,7 +179,7 @@ export class Terrain {
       tmp.copy(grassCol).lerp(grassDryCol, n);
 
       // Slope estimate via finite difference
-      const s = Math.abs(terrainHeight(x + 2, z, seed) - h) + Math.abs(terrainHeight(x, z + 2, seed) - h);
+      const s = Math.abs(terrainHeight(x + 2, z, seed, options) - h) + Math.abs(terrainHeight(x, z + 2, seed, options) - h);
       const slope = THREE.MathUtils.smoothstep(s, 1.2, 3.5);
       tmp.lerp(rockCol, slope);
 
