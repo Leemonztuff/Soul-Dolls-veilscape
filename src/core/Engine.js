@@ -3,6 +3,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { JFAOutlinePass } from './JFAOutlinePass.js';
 import { GradingPass } from './GradingPass.js';
 import { Input } from './Input.js';
 import { AssetManager } from './AssetManager.js';
@@ -51,6 +52,14 @@ export class Engine {
 
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
+    const initBuf = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    this.outlinePass = new JFAOutlinePass(this.scene, this.camera, initBuf.width, initBuf.height, {
+      outlineColor: 0x161121,
+      thickness: 2.15,
+      alpha: 0.94,
+      pixelRatio: this.renderer.getPixelRatio(),
+    });
+    this.composer.addPass(this.outlinePass);
     // Bloom is a blur: running its mip chain at reduced resolution saves bandwidth.
     this._bloomScale = this.mobileMode ? 0.35 : opt(0.5, 1);
     this.bloom = new UnrealBloomPass(
@@ -85,6 +94,8 @@ export class Engine {
     if (!this.usePostProcessing) return;
     const s = this.renderer.getDrawingBufferSize(new THREE.Vector2());
     this.composer.setSize(s.width, s.height);
+    this.outlinePass?.setPixelRatio?.(this.renderer.getPixelRatio());
+    this.outlinePass?.setSize(s.width, s.height);
     this.bloom.setSize(
       Math.max(1, Math.floor(s.width * this._bloomScale)),
       Math.max(1, Math.floor(s.height * this._bloomScale)),

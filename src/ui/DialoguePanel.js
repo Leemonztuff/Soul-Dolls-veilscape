@@ -10,19 +10,19 @@ export class DialoguePanel {
     el.innerHTML = `
       <style>
         #dlg { position: absolute; left: 50%; bottom: 110px; transform: translateX(-50%);
-          width: min(620px, 90vw); background: rgba(8,12,22,0.9);
-          border: 1px solid rgba(190,210,235,0.35); border-radius: 12px; padding: 18px 22px;
-          color: #dce8f5; font-family: Georgia, serif; display: none;
-          box-shadow: 0 10px 46px rgba(0,0,0,0.65); }
-        #dlg .sp { color: #c9a24a; font-size: 13px; letter-spacing: 2.5px; margin-bottom: 7px; }
-        #dlg .tx { font-size: 15px; line-height: 1.7; margin-bottom: 14px; }
+          width: min(620px, 90vw); background: #14111c;
+          border: 4px solid #a67f46; border-radius: 0px; padding: 18px 22px;
+          color: #f1e6c8; font-family: 'Pixelify Sans', sans-serif; display: none;
+          box-shadow: 6px 6px 0px #0b090e; }
+        #dlg .sp { color: #e8b84a; font-family: 'Silkscreen', monospace; font-size: 12px; letter-spacing: 2px; margin-bottom: 7px; text-transform: uppercase; }
+        #dlg .tx { font-family: 'IM Fell English', serif; font-size: 16px; line-height: 1.6; margin-bottom: 14px; color: #f1e6c8; }
         #dlg .ch { display: flex; flex-direction: column; gap: 7px; }
-        #dlg .op { padding: 9px 13px; border-radius: 8px; cursor: pointer; font-size: 14px;
-          border: 1px solid rgba(190,210,235,0.3); background: rgba(40,60,90,0.32);
-          transition: background 0.14s, border-color 0.14s; }
-        #dlg .op:hover { background: rgba(75,110,165,0.5); border-color: rgba(200,225,255,0.6); }
-        #dlg .op .k { color: #ffd27a; margin-right: 9px; }
-        #dlg .hint { margin-top: 10px; font-size: 11.5px; color: #7f93ad; letter-spacing: 1px; }
+        #dlg .op { padding: 9px 13px; border-radius: 0px; cursor: pointer; font-size: 14px;
+          border: 2px solid #5c4227; background: #24123a; color: #f1e6c8;
+          box-shadow: 2px 2px 0px #0b090e; transition: background 0.14s, border-color 0.14s; }
+        #dlg .op:hover { background: #3c1c6f; border-color: #a67f46; color: #fff; }
+        #dlg .op .k { color: #f4d072; font-family: 'Silkscreen', monospace; margin-right: 9px; }
+        #dlg .hint { margin-top: 10px; font-family: 'Silkscreen', monospace; font-size: 10px; color: #a79ba7; letter-spacing: 1px; }
       </style>
       <div id="dlg">
         <div class="sp"></div><div class="tx"></div><div class="ch"></div>

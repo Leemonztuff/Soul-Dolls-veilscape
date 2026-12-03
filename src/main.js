@@ -163,6 +163,15 @@ const studio = new ModelStudioPanel(container, modelStore, engine.input, (msg) =
 hud.onOpenStudio = () => studio.toggle();
 // Estudio de Generación Procedimental y Mapa de Calor (F4)
 const worldGenStudio = new WorldGenStudioPanel(container, world, (msg) => hud.toast(msg));
+worldGenStudio.onApply = (rules) => {
+  world.regenerate(rules);
+  minimap.renderTerrainHeatmap(rules.seed, {
+    elevationScale: rules.elevationScale,
+    octaves: rules.octaves,
+    waterLevel: rules.waterLevel,
+  });
+  hud.toast('Mundo regenerado con nuevas reglas procedimentales');
+};
 hud.onOpenWorldGen = () => worldGenStudio.toggle();
 modelStore.subscribe((slotId) => {
   if (slotId === 'player') {
@@ -182,6 +191,9 @@ modelStore.subscribe((slotId) => {
   }
 });
 modelStore.hydrate();
+player.loadDefaultModel(engine.assetManager, modelStore, () => {
+  equipment.equip(equipment.equipped.robe);
+});
 quests.onReward = (xp) => {
   progression.addXp(xp, 'quest');
   karma.praise(18, 'quest');

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { isLowEndMobile, prefersTouchLayout } from '../util/deviceProfile.js';
 import { disposeObjectTree } from '../core/AssetManager.js';
+import { applyRampToonShader } from '../core/ToonShaders.js';
 
 // Carga, normaliza y comparte plantillas GLB de edificaciones arquitectónicas
 // (casa y torre de vigilancia) para reutilizarlas en aldeas y puntos de interés
@@ -9,8 +10,11 @@ import { disposeObjectTree } from '../core/AssetManager.js';
 // fuera del frustum vía AssetManager.
 
 export const BUILDING_URLS = Object.freeze({
-  house: './assets/casa.glb',
-  watchtower: './assets/casa2.glb',
+  house: './casa.glb',
+  watchtower: './casa2.glb',
+  build01: './build01.glb',
+  hause: './hause.glb',
+  farol: './farol.glb',
 });
 
 const templateCache = new Map(); // kind -> Promise<NormalizedBuildingTemplate | null>
@@ -54,6 +58,7 @@ function normalizeBuildingScene(scene) {
     }
   });
 
+  applyRampToonShader(root, { strength: 0.78 });
   root.updateMatrixWorld(true);
   const box = new THREE.Box3().setFromObject(root);
   const size = new THREE.Vector3();

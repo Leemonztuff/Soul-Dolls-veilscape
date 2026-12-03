@@ -119,14 +119,14 @@ export class Sky {
 
     scene.fog = new THREE.FogExp2(0xbdd7ee, 0.0016);
 
-    // Reusable palette colors
+    // Reusable palette colors (luminous Ghibli azure daylight + crisp distance veil)
     this._c = {
-      dayZenith: new THREE.Color(0x2e64b0), dayHorizon: new THREE.Color(0xa8c8e8),
-      duskZenith: new THREE.Color(0x1f2c56), duskHorizon: new THREE.Color(0xff8f4d),
+      dayZenith: new THREE.Color(0x2872d8), dayHorizon: new THREE.Color(0xbce4ff),
+      duskZenith: new THREE.Color(0x243466), duskHorizon: new THREE.Color(0xff9654),
       nightZenith: new THREE.Color(0x050810), nightHorizon: new THREE.Color(0x101a30),
-      daySun: new THREE.Color(0xfff4d6), duskSun: new THREE.Color(0xff9a3d),
+      daySun: new THREE.Color(0xfff5da), duskSun: new THREE.Color(0xff9a3d),
       moon: new THREE.Color(0x9fb4d8),
-      dayFog: new THREE.Color(0xa8c8e8), duskFog: new THREE.Color(0xd88a5a),
+      dayFog: new THREE.Color(0xb4dcf8), duskFog: new THREE.Color(0xd89062),
       nightFog: new THREE.Color(0x0a1020),
     };
     this._tmp = new THREE.Color();
@@ -216,8 +216,8 @@ export class Sky {
       this.sun.intensity = 1.1; // cinematic moonlight — night stays readable
     }
 
-    this.hemi.intensity = 0.75 + 0.85 * dayness;
-    this.hemi.color.copy(this.uniforms.uHorizonColor.value).lerp(this.uniforms.uZenithColor.value, 0.4);
+    this.hemi.intensity = 0.85 + 0.95 * dayness;
+    this.hemi.color.copy(this.uniforms.uHorizonColor.value).lerp(this.uniforms.uZenithColor.value, 0.35);
 
     const fog = lerpColor(this._tmp, c.nightFog, c.dayFog, dayness);
     fog.lerp(c.duskFog, duskness * 0.6);
@@ -270,7 +270,7 @@ export class Sky {
       this.uniforms.uSunIntensity.value *= (1 - dim);
     }
     this.scene.fog.color.copy(fog);
-    let density = (0.0014 + 0.0012 * (1 - dayness)) * fogMult * bioFogDensityMult;
+    let density = (0.00072 + 0.0011 * (1 - dayness)) * fogMult * bioFogDensityMult;
     // Indoors: fog vanishes, exterior light recedes, warm interior takes over
     const interior = this.interiorFactor ?? 0;
     if (interior > 0.01) {

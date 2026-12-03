@@ -20,6 +20,7 @@ export class WorldGenStudioPanel {
     this.world = world;
     this.onToast = onToast;
     this.open = false;
+    this.onApply = null;
 
     // Reglas de generación editables
     this.rules = {
@@ -424,6 +425,7 @@ export class WorldGenStudioPanel {
     this._refreshHexControls();
 
     el.querySelector('#wgs-apply-btn').onclick = () => {
+      this.onApply?.(this.rules);
       this.onToast?.('Reglas de generación procedimental aplicadas al mundo');
       this.toggle(false);
     };

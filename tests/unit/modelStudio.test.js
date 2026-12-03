@@ -268,14 +268,20 @@ describe('Veilspire 3D Model Studio pipeline', () => {
     }
 
     const settlements = new Settlements(new THREE.Scene(), null);
-    assert.equal(settlements._houseAnchors.length, 7, 'Mirefall must anchor all 7 cottages');
+    assert.equal(settlements._houseAnchors.length, 12, 'Mirefall must anchor every cottage pad');
     for (const h of settlements._houseAnchors) {
       assert.equal(h.anchor.userData.dynamic, true);
-      assert.ok(h.targetHeight >= 5.0 && h.targetHeight <= 6.2);
+      // Village lanterns are dynamic props too; cottages must stay in the
+      // original 5.0-6.2 height band.
+      if (h.targetHeight < 5.0) assert.equal(h.targetHeight, 2.4);
+      else assert.ok(h.targetHeight <= 6.2);
       assert.ok(h.anchor.getObjectByName('__fallbackBuilding'));
     }
-    assert.ok(settlements.colliders.length >= 7);
-    assert.equal(settlements.buildingRects.length, 7);
+    assert.ok(
+      settlements._houseAnchors.filter((h) => h.targetHeight >= 5.0 && h.targetHeight <= 6.2).length >= 7
+    );
+    assert.ok(settlements.colliders.length >= 12);
+    assert.ok(settlements.buildingRects.length >= 7);
 
     const landmarks = new BiomeLandmarks(new THREE.Scene());
     assert.equal(landmarks._buildingAnchors.length, 4, 'BiomeLandmarks must place 3 watchtowers + 1 hermit cottage');
@@ -293,5 +299,66 @@ describe('Veilspire 3D Model Studio pipeline', () => {
         `trees must stay outside building clearing (${poi.x}, ${poi.z})`,
       );
     }
+  });
+
+  it('auto-rigs soultrainerSD.glb (chibi SD proportions) and serves valid pre-rigged soultrainerSD-rigged.glb with WebP PBR textures', async () => {
+    const rawPath = path.resolve(process.cwd(), 'public/assets/sd/soultrainerSD.glb');
+    const riggedPath = path.resolve(process.cwd(), 'public/assets/sd/soultrainerSD-rigged.glb');
+    assert.ok(fs.existsSync(rawPath), 'soultrainerSD.glb must exist');
+    assert.ok(fs.existsSync(riggedPath), 'soultrainerSD-rigged.glb must exist');
+
+    // 1) Auto-rigging del modelo fuente cuantizado/estilizado
+    const rawBuf = fs.readFileSync(rawPath);
+    const rawParsed = await parseModelBuffer(
+      rawBuf.buffer.slice(rawBuf.byteOffset, rawBuf.byteOffset + rawBuf.byteLength),
+      'soultrainerSD.glb',
+    );
+    const rawConfigured = configureParsedModel(rawParsed, {
+      slotId: 'player',
+      autoRigIfUnrigged: true,
+    });
+    assert.equal(rawConfigured.autoRigged, true);
+    assert.equal(rawConfigured.rigInfo.hasRig, true);
+    assert.ok(rawConfigured.rigInfo.coverage >= 0.99);
+    assert.ok(assertSkinnedBoundingSafe(rawConfigured.root) > 0);
+
+    // 2) Modelo pre-riggeado listo para el engine
+    const riggedBuf = fs.readFileSync(riggedPath);
+    const riggedParsed = await parseModelBuffer(
+      riggedBuf.buffer.slice(riggedBuf.byteOffset, riggedBuf.byteOffset + riggedBuf.byteLength),
+      'soultrainerSD-rigged.glb',
+    );
+    const stats = inspectModelStats(riggedParsed.scene, riggedParsed.animations);
+    assert.equal(stats.hasRig, true);
+    assert.equal(stats.rigStandard, 'Veilspire / UE Mannequin');
+    assert.equal(stats.rigCoverage, 1);
+    assert.equal(stats.textureCount, 3);
+    assert.ok(Math.abs(stats.rawSize.y - 1.75) < 0.02, `expected 1.75m height, got ${stats.rawSize.y}`);
+    assert.ok(Math.abs(stats.rawMinY) < 0.02, `expected ground pivot Y≈0, got ${stats.rawMinY}`);
+
+    const adapter = new RiggedModelAdapter(riggedParsed.scene, {
+      clips: riggedParsed.animations,
+      boneMap: stats.boneMap,
+      slotId: 'player',
+      broom: true,
+      useEmbeddedClips: false,
+    });
+    assert.ok(adapter.wandTip, 'adapter must expose wandTip anchor');
+    assert.ok(adapter.broom, 'player adapter must expose broom mount');
+    assert.ok(adapter.broom.position.y < 0.55, `broom mount should align with SD pelvis (${adapter.broom.position.y})`);
+
+    const legBefore = adapter._rig.thighL.bone.quaternion.clone();
+    const armBefore = adapter._rig.upperArmR.bone.quaternion.clone();
+    adapter.triggerCast();
+    for (let i = 0; i < 16; i++) {
+      adapter.animate(1 / 60, { mode: 'move', speed01: 0.9 });
+    }
+    assert.ok(assertSkinnedBoundingSafe(adapter.root) > 0);
+    assert.ok(legBefore.angleTo(adapter._rig.thighL.bone.quaternion) > 0.05, 'move should animate thighL');
+    assert.ok(armBefore.angleTo(adapter._rig.upperArmR.bone.quaternion) > 0.05, 'cast/move should animate upperArmR');
+
+    adapter.animate(1 / 60, { mode: 'fly', speed01: 0.8 });
+    assert.equal(adapter.broom.visible, true);
+    adapter.dispose();
   });
 });

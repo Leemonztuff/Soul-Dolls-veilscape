@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { collectSkeletonBones, mapSkeletonBones, matchAnimationClips } from './BoneMapper.js';
+import { applyAnimeCharacterShader, applyRampToonShader, enableOutlineLayer } from '../core/ToonShaders.js';
 
 // Adaptador en tiempo de ejecución para que cualquier modelo GLB/GLTF/auto-rigged
 // implemente el mismo contrato que `WizardModel` en Veilspire:
@@ -73,6 +74,9 @@ export class RiggedModelAdapter {
     // para que el tinte de estado (fuego/hielo/túnica) y dispose() sean seguros por entidad.
     this.modelNode.traverse((obj) => {
       if (!obj.isMesh) return;
+      if (obj.isSkinnedMesh && this.slotId === 'player') {
+        obj.frustumCulled = false;
+      }
       if (obj.castShadow) this._casters.push(obj);
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
       const instMats = mats.map((m) => (m ? m.clone() : m));
@@ -85,6 +89,21 @@ export class RiggedModelAdapter {
         }
       }
     });
+
+    const isCharacterSlot =
+      this.slotId === 'player'
+      || this.slotId.startsWith('npc_')
+      || this.slotId.startsWith('enemy_')
+      || this.slotId.startsWith('boss_');
+    if (isCharacterSlot) {
+      applyAnimeCharacterShader(this.modelNode, {
+        rimColor: this.slotId === 'boss_warden' ? 0x9cf7db : 0xe4f1ff,
+        rimStrength: this.slotId === 'boss_warden' ? 0.28 : 0.22,
+      });
+      enableOutlineLayer(this.modelNode, true);
+    } else {
+      applyRampToonShader(this.modelNode);
+    }
 
     // Preparar huesos y ejes locales invariantes a la pose de reposo
     this._rig = {};
@@ -102,6 +121,14 @@ export class RiggedModelAdapter {
 
     if (options.broom) {
       this.broom = makeBroomGroup();
+      if (this._rig.hips?.bone) {
+        this.root.updateMatrixWorld(true);
+        const hipsPos = new THREE.Vector3();
+        this._rig.hips.bone.getWorldPosition(hipsPos);
+        this.root.worldToLocal(hipsPos);
+        this.broom.position.y = Math.max(0.28, hipsPos.y - 0.11);
+        this.broom.position.z = hipsPos.z + 0.06;
+      }
       this.root.add(this.broom);
     }
 

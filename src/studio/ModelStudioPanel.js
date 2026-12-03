@@ -1002,12 +1002,15 @@ export class ModelStudioPanel {
       const isActive = rec && rec.enabled !== false;
       const item = document.createElement('div');
       item.className = `vss-slot-item${slot.id === this.slotId ? ' selected' : ''}`;
+      const defaultLabel = slot.id === 'player'
+        ? 'SoulTrainer SD (predeterminado)'
+        : 'Procedural original de Veilspire';
       item.innerHTML = `
         <div>
           <div style="font-weight:600;color:#e6eef8">${slot.label}</div>
-          <div style="font-size:11px;color:#8499b5">${isActive ? rec.fileName : 'Procedural original de Veilspire'}</div>
+          <div style="font-size:11px;color:#8499b5">${isActive ? rec.fileName : defaultLabel}</div>
         </div>
-        <span class="vss-slot-status${isActive ? ' custom' : ''}">${isActive ? 'Personalizado' : 'Original'}</span>
+        <span class="vss-slot-status${isActive ? ' custom' : ''}">${isActive ? 'Personalizado' : 'Base'}</span>
       `;
       item.addEventListener('click', () => {
         this.slotId = slot.id;

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GEAR } from '../systems/Equipment.js';
 import { disposeObjectTree } from '../core/AssetManager.js';
+import { applyRampToonShader } from '../core/ToonShaders.js';
 
 // Hidden caches: strongboxes, satchels and urns tucked into the corners of the
 // valley. Each one is hand-placed with fixed contents, so finding a particular
@@ -42,6 +43,7 @@ export class Caches {
     this.spells = spells;
     this.audio = audio;
     this.assetManager = assetManager;
+    for (const mat of SHARED_CACHE_MATS) applyRampToonShader(mat, { strength: 0.80 });
     assetManager?.markPersistent(WOOD, IRON, CLAY, CLOTH);
     this.group = new THREE.Group();
     this.caches = [];

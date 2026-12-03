@@ -17,27 +17,27 @@ export class ShopPanel {
     el.innerHTML = `
       <style>
         #shop { position: absolute; inset: 0; display: none; align-items: center;
-          justify-content: center; background: rgba(4,7,14,0.86); font-family: Georgia, serif; }
+          justify-content: center; background: rgba(11,9,14,0.92); font-family: 'Pixelify Sans', sans-serif; }
         #shopsheet { width: min(820px, 92vw); max-height: 86vh; overflow-y: auto;
-          background: linear-gradient(180deg, rgba(24,20,14,0.97), rgba(14,11,8,0.97));
-          border: 1px solid rgba(210,180,130,0.4); border-radius: 16px; padding: 24px 28px;
-          color: #ecdfc8; box-shadow: 0 20px 70px rgba(0,0,0,0.7); }
-        #shopsheet h2 { font-size: 19px; letter-spacing: 6px; font-variant: small-caps;
-          font-weight: normal; color: #f0e2c4; }
-        #shopsheet .purse { color: #ffd27a; font-size: 14px; letter-spacing: 1px; margin: 4px 0 16px; }
-        #shopsheet h3 { font-size: 12px; letter-spacing: 4px; color: #c9a24a; font-weight: normal;
-          font-variant: small-caps; margin: 16px 0 9px; }
+          background: #14111c;
+          border: 4px solid #a67f46; border-radius: 0px; padding: 24px 28px;
+          color: #f1e6c8; box-shadow: 6px 6px 0px #0b090e; }
+        #shopsheet h2 { font-family: 'Jacquard 24', serif; font-size: 28px; letter-spacing: 6px;
+          font-weight: normal; color: #f4d072; text-align: center; }
+        #shopsheet .purse { color: #e8b84a; font-family: 'Silkscreen', monospace; font-size: 11px; letter-spacing: 1px; margin: 4px 0 16px; text-align: center; }
+        #shopsheet h3 { font-family: 'Pixelify Sans', sans-serif; font-size: 14px; letter-spacing: 4px; color: #e8b84a; font-weight: 700;
+          text-transform: uppercase; margin: 16px 0 9px; border-bottom: 1px solid #5c4227; padding-bottom: 4px; }
         .row { display: flex; flex-wrap: wrap; gap: 9px; }
-        .card { border: 1px solid rgba(210,180,130,0.25); border-radius: 10px; padding: 9px 13px;
-          background: rgba(255,255,255,0.03); cursor: pointer; min-width: 168px;
-          transition: background 0.15s, border-color 0.15s; }
-        .card:hover { background: rgba(190,150,90,0.22); border-color: rgba(230,200,150,0.55); }
+        .card { border: 2px solid #5c4227; border-radius: 0px; padding: 9px 13px;
+          background: #14111c; cursor: pointer; min-width: 168px;
+          box-shadow: 2px 2px 0px #0b090e; transition: background 0.15s, border-color 0.15s; }
+        .card:hover { background: #24123a; border-color: #a67f46; }
         .card.no { opacity: 0.4; cursor: default; }
-        .card.on { border-color: rgba(150,220,160,0.7); background: rgba(90,150,100,0.18); }
-        .card .t { font-size: 13.5px; display: flex; justify-content: space-between; gap: 10px; }
-        .card .p { color: #ffd27a; white-space: nowrap; }
-        .card .d { font-size: 11.5px; color: #b8a68a; margin-top: 3px; line-height: 1.45; }
-        #shopsheet .foot { margin-top: 18px; font-size: 12px; color: #9a8a70;
+        .card.on { border-color: #32a89c; background: rgba(50,168,156,0.15); }
+        .card .t { font-size: 13.5px; display: flex; justify-content: space-between; gap: 10px; color: #f1e6c8; }
+        .card .p { color: #e8b84a; font-family: 'Silkscreen', monospace; white-space: nowrap; }
+        .card .d { font-family: 'IM Fell English', serif; font-size: 12.5px; color: #a79ba7; margin-top: 3px; line-height: 1.45; }
+        #shopsheet .foot { margin-top: 18px; font-family: 'Silkscreen', monospace; font-size: 10px; color: #a79ba7;
           display: flex; justify-content: space-between; letter-spacing: 1px; }
       </style>
       <div id="shop"><div id="shopsheet">

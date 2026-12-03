@@ -3,6 +3,7 @@ import { terrainHeight, CASTLE_PLATEAU } from './Terrain.js';
 import { makeRng } from '../util/noise.js';
 import { mergeStatics } from '../util/mergeStatics.js';
 import { OPTIMIZED } from '../util/perfFlags.js';
+import { applyRampToonShader } from '../core/ToonShaders.js';
 
 // The Academy of Veilspire: keep cluster with corner turrets and spire,
 // curtain-wall ring with a south gatehouse, great hall, astronomy tower,
@@ -596,6 +597,7 @@ export class Castle {
     // The castle is authored as ~250 little meshes; none of the stonework
     // moves, so bake it down to a handful of draw calls.
     this.mergeStats = mergeStatics(this.group, { cellSize: 70 });
+    applyRampToonShader(this.group, { strength: 0.78 });
 
     scene.add(this.group);
   }

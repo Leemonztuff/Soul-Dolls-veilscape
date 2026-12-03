@@ -4,6 +4,7 @@ import { makeRng } from '../util/noise.js';
 import { VILLAGE, RUINS } from './Settlements.js';
 import { CASTLE_PLATEAU } from './Terrain.js';
 import { disposeObjectTree } from '../core/AssetManager.js';
+import { applyRampToonShader } from '../core/ToonShaders.js';
 
 // Barrels and crates with lightweight rigid-body motion. They can be
 // levitated, hurled, and smashed — the physics playground for spellwork.
@@ -203,6 +204,7 @@ export class PropManager {
     this.scene = scene;
     this.world = world;
     this.assetManager = assetManager;
+    for (const mat of SHARED_PROP_MATS) applyRampToonShader(mat, { strength: 0.80 });
     assetManager?.markPersistent(WOOD, HOOP, CRATE, DEBRIS);
     this.props = [];
     const rng = makeRng(8080);

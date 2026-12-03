@@ -4,6 +4,7 @@ import { makeRng } from '../util/noise.js';
 import { mergeStatics } from '../util/mergeStatics.js';
 import { OPTIMIZED } from '../util/perfFlags.js';
 import { createBillboard } from './Billboards.js';
+import { applyRampToonShader } from '../core/ToonShaders.js';
 
 // The Glimmerdeep — a hollow crystal cavern set into the northern foothills.
 // Entered through a boulder-framed corridor; inside, glowing crystals light a
@@ -193,6 +194,9 @@ export class Cavern {
     this.center = new THREE.Vector3(cx, floorY, cz);
     // Rock shell, chest body and ceiling shards are fixed — batch them
     this.mergeStats = mergeStatics(this.group, { cellSize: 1e6 });
+    for (const mat of [ROCK, ROCK_IN, CHEST_WOOD, CHEST_IRON]) {
+      applyRampToonShader(mat, { strength: 0.78 });
+    }
     scene.add(this.group);
   }
 

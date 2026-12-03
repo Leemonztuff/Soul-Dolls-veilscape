@@ -3,6 +3,7 @@ import {
   resolveWispHit, resolveGolemHit, flankWaypoint, burnDps,
 } from './combatMath.js';
 import { disposeObjectTree } from '../core/AssetManager.js';
+import { applyAnimeCharacterShader, enableOutlineLayer } from '../core/ToonShaders.js';
 
 // Wisp-fiends: corrupted floating spirits that haunt the forest edge.
 // AI states: patrol -> aggro (approach) -> attack (ranged shadow bolt),
@@ -51,6 +52,8 @@ export class WispFiend {
     this.position = new THREE.Vector3(x, 0, z);
     this.position.y = world.groundHeight(x, z) + 1.8;
     this.group.position.copy(this.position);
+    applyAnimeCharacterShader(this.group, { shadowTint: 0x322254, rimColor: 0xc292ff, rimStrength: 0.28 });
+    enableOutlineLayer(this.group, true);
     scene.add(this.group);
 
     this.hp = 100;
@@ -82,6 +85,7 @@ export class WispFiend {
       this.customModel = adapter;
       this.group.add(adapter.root);
     }
+    enableOutlineLayer(this.group, true);
   }
 
   dispose() {
@@ -342,6 +346,8 @@ export class StoneGolem {
     this.homeX = x; this.homeZ = z;
     this.position = new THREE.Vector3(x, world.groundHeight(x, z), z);
     this.group.position.copy(this.position);
+    applyAnimeCharacterShader(this.group, { shadowTint: 0x352c4a, rimColor: 0xffb880, rimStrength: 0.24 });
+    enableOutlineLayer(this.group, true);
     scene.add(this.group);
 
     this.hp = 260;
@@ -374,6 +380,7 @@ export class StoneGolem {
       this.customModel = adapter;
       this.group.add(adapter.root);
     }
+    enableOutlineLayer(this.group, true);
   }
 
   dispose() {

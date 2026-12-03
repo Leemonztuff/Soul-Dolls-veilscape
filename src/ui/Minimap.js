@@ -1,9 +1,16 @@
-import { CASTLE_PLATEAU, LAKE, biomeAt } from '../world/Terrain.js';
+import {
+  CASTLE_PLATEAU,
+  WATER_LEVEL,
+  DEFAULT_TERRAIN_SEED,
+  terrainHeight,
+  biomeAt,
+} from '../world/Terrain.js';
+import { SAMPLED_ROAD_SPLINES, SAMPLED_RIVER_SPLINES } from '../world/Splines.js';
+import { DEFAULT_BIOME_SEED } from '../world/Biomes.js';
 import { RUINS, VILLAGE } from '../world/Settlements.js';
 import { CAVERN } from '../world/Cavern.js';
 import { BOSS_ARENA } from '../combat/Boss.js';
 import { MOONSTONE_SANCTUARY, SUNKEN_WATCHTOWER, HERMIT_OVERLOOK } from '../world/BiomeLandmarks.js';
-import { fbm2D } from '../util/noise.js';
 
 // North-up overview of the part of the valley used by the main story and expanded biomes.
 // The terrain continues beyond these bounds, so positions outside the story
@@ -67,24 +74,25 @@ export class Minimap {
           top: 78px;
           right: 28px;
           width: 190px;
-          color: #e8f0fa;
-          font-family: Georgia, serif;
+          color: #f1e6c8;
+          font-family: 'Pixelify Sans', sans-serif;
           pointer-events: none;
           user-select: none;
-          filter: drop-shadow(0 8px 18px rgba(0, 0, 0, 0.48));
+          filter: drop-shadow(3px 3px 0px #0b090e);
         }
         #minimap .map-head {
           display: flex;
           align-items: center;
           justify-content: space-between;
           margin: 0 5px 6px;
-          color: rgba(225, 235, 250, 0.82);
-          font-size: 10px;
-          letter-spacing: 2.4px;
+          color: #f1e6c8;
+          font-family: 'Silkscreen', monospace;
+          font-size: 9px;
+          letter-spacing: 2px;
           text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
         }
         #minimap .map-head .north {
-          color: #d2ad63;
+          color: #e8b84a;
           letter-spacing: 1px;
         }
         #minimap .map-surface {
@@ -93,15 +101,15 @@ export class Minimap {
           height: 190px;
           overflow: hidden;
           border-radius: 50%;
-          border: 1px solid rgba(206, 222, 240, 0.48);
+          border: 3px solid #a67f46;
           background:
             radial-gradient(circle at 51% 34%, rgba(95, 121, 88, 0.34), transparent 27%),
             radial-gradient(circle at 72% 70%, rgba(49, 100, 115, 0.30), transparent 30%),
-            linear-gradient(145deg, rgba(26, 38, 49, 0.94), rgba(8, 14, 24, 0.94));
+            linear-gradient(145deg, rgba(20, 17, 28, 0.94), rgba(11, 9, 14, 0.96));
           box-shadow:
-            inset 0 0 0 5px rgba(6, 12, 20, 0.42),
-            inset 0 0 36px rgba(0, 0, 0, 0.46),
-            0 0 0 1px rgba(8, 12, 20, 0.72);
+            inset 0 0 0 4px rgba(92, 66, 39, 0.55),
+            inset 0 0 36px rgba(11, 9, 14, 0.55),
+            0 0 0 2px #0b090e;
         }
         #minimap .map-art {
           position: absolute;
@@ -225,33 +233,35 @@ export class Minimap {
         #minimap .map-foot {
           margin-top: 7px;
           padding: 7px 10px 8px;
-          border: 1px solid rgba(190, 210, 235, 0.26);
-          border-radius: 8px;
-          background: rgba(8, 12, 22, 0.70);
+          border: 2px solid #a67f46;
+          border-radius: 0px;
+          background: #14111c;
+          box-shadow: 3px 3px 0px #0b090e;
           line-height: 1.25;
         }
         #minimap .objective-kicker {
-          color: #d2ad63;
+          color: #e8b84a;
+          font-family: 'Silkscreen', monospace;
           font-size: 8px;
-          letter-spacing: 2px;
+          letter-spacing: 1.5px;
           margin-bottom: 3px;
         }
         #minimap .objective-name {
           overflow: hidden;
-          color: #eef3f9;
-          font-size: 11px;
+          color: #f1e6c8;
+          font-size: 12px;
           letter-spacing: 0.45px;
           text-overflow: ellipsis;
           white-space: nowrap;
         }
         #minimap .objective-distance {
-          color: rgba(190, 214, 235, 0.78);
-          font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-          font-size: 9px;
+          color: #a79ba7;
+          font-family: 'Silkscreen', monospace;
+          font-size: 8.5px;
           letter-spacing: 1px;
           margin-top: 3px;
         }
-        #minimap.complete .objective-kicker { color: #8ae4c0; }
+        #minimap.complete .objective-kicker { color: #5fe4d3; }
         #minimap.complete .objective-distance { display: none; }
         #minimap .map-legend {
           display: grid;
@@ -259,10 +269,10 @@ export class Minimap {
           justify-content: center;
           gap: 5px 10px;
           margin-top: 7px;
-          color: rgba(220, 230, 240, 0.76);
-          font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-          font-size: 7.5px;
-          letter-spacing: 0.7px;
+          color: #c2a77c;
+          font-family: 'Silkscreen', monospace;
+          font-size: 7px;
+          letter-spacing: 0.6px;
         }
         #minimap .legend-item {
           display: inline-flex;
@@ -290,19 +300,7 @@ export class Minimap {
       </style>
       <div class="map-head"><span>VALLEY MAP</span><span class="north">N ↑</span></div>
       <div class="map-surface">
-        <canvas id="minimap-heatmap" width="128" height="128" style="position:absolute; inset:0; width:100%; height:100%; border-radius:50%; opacity:0.82; pointer-events:none;"></canvas>
-        <svg class="map-art" viewBox="0 0 200 200" aria-hidden="true">
-          <path d="M111 199 C126 170 130 147 143 128 C154 112 175 103 199 101 L199 199 Z"
-            fill="rgba(35, 93, 116, 0.42)" stroke="rgba(115, 183, 205, 0.34)" stroke-width="1.2"/>
-          <ellipse cx="164" cy="146" rx="31" ry="35"
-            fill="rgba(35, 93, 116, 0.32)" stroke="rgba(115, 183, 205, 0.22)" stroke-width="1"/>
-          <path d="M108 121 C104 106 101 92 102 78 C103 65 99 54 99 42"
-            fill="none" stroke="rgba(191, 165, 112, 0.36)" stroke-width="2.2" stroke-linecap="round"/>
-          <path d="M95 40 L102 31 L109 40 M92 43 L102 35 L112 43"
-            fill="none" stroke="rgba(210, 220, 230, 0.26)" stroke-width="1.2"/>
-          <path d="M20 36 Q49 15 77 26 M122 26 Q159 12 187 44 M12 88 Q28 61 51 63"
-            fill="none" stroke="rgba(157, 181, 162, 0.18)" stroke-width="8" stroke-linecap="round"/>
-        </svg>
+        <canvas id="minimap-heatmap" width="190" height="190" style="position:absolute; inset:0; width:100%; height:100%; border-radius:50%; opacity:0.88; pointer-events:none;"></canvas>
         <div class="map-grid"></div>
         <div class="landmarks"></div>
         <div class="world-markers"></div>
@@ -343,42 +341,82 @@ export class Minimap {
       landmarksEl.appendChild(marker);
     }
 
-    const hmCanvas = el.querySelector('#minimap-heatmap');
-    if (hmCanvas) {
-      const hmCtx = hmCanvas.getContext('2d');
-      const size = 128;
-      const imgData = hmCtx.createImageData(size, size);
-      const data = imgData.data;
-      const worldExtent = 760;
-      for (let py = 0; py < size; py++) {
-        for (let px = 0; px < size; px++) {
-          const idx = (py * size + px) * 4;
-          const x = (px / size - 0.5) * worldExtent;
-          const z = (py / size - 0.5) * worldExtent;
-          const h = fbm2D(x * 0.005, z * 0.005, { octaves: 3, seed: 31337 }) * 45;
-          let r = 24, g = 36, b = 48;
-          if (h < 4.0) {
-            r = 20; g = 52; b = 68;
+    this.renderTerrainHeatmap(DEFAULT_TERRAIN_SEED, {});
+    this._syncWorldMarkers();
+  }
+
+  renderTerrainHeatmap(seed = DEFAULT_TERRAIN_SEED, options = {}) {
+    const hmCanvas = this.el.querySelector('#minimap-heatmap');
+    if (!hmCanvas) return;
+    const hmCtx = hmCanvas.getContext('2d');
+    const size = hmCanvas.width;
+    const waterLevel = options.waterLevel ?? WATER_LEVEL;
+    const bioSeed = seed === DEFAULT_TERRAIN_SEED ? DEFAULT_BIOME_SEED : seed + 90;
+
+    const imgData = hmCtx.createImageData(size, size);
+    const data = imgData.data;
+    for (let py = 0; py < size; py++) {
+      for (let px = 0; px < size; px++) {
+        const idx = (py * size + px) * 4;
+        const x = MAP_MIN + (px / size) * MAP_RANGE;
+        const z = MAP_MIN + (py / size) * MAP_RANGE;
+        const h = terrainHeight(x, z, seed, options);
+        let r = 24, g = 36, b = 48;
+        if (h < waterLevel) {
+          r = 25; g = 72; b = 96;
+        } else if (h > 55) {
+          r = 86; g = 88; b = 82;
+        } else {
+          const bio = biomeAt(x, z, bioSeed);
+          if (bio.primary === 1) {
+            r = 58; g = 34; b = 84;
+          } else if (bio.primary === 2) {
+            r = 38; g = 52; b = 31;
           } else {
-            const bio = biomeAt(x, z);
-            if (bio.primary === 1) { // magical
-              r = 65; g = 38; b = 92;
-            } else if (bio.primary === 2) { // swamp
-              r = 40; g = 55; b = 34;
-            } else {
-              r = 34; g = 56; b = 30; // temperate
-            }
+            r = 36; g = 58; b = 33;
           }
-          data[idx] = r;
-          data[idx + 1] = g;
-          data[idx + 2] = b;
-          data[idx + 3] = 240;
         }
+        data[idx] = r;
+        data[idx + 1] = g;
+        data[idx + 2] = b;
+        data[idx + 3] = 242;
       }
-      hmCtx.putImageData(imgData, 0, 0);
+    }
+    hmCtx.putImageData(imgData, 0, 0);
+
+    const toPx = (wx, wz) => ({
+      x: ((wx - MAP_MIN) / MAP_RANGE) * size,
+      y: ((wz - MAP_MIN) / MAP_RANGE) * size,
+    });
+
+    hmCtx.save();
+    hmCtx.lineCap = 'round';
+    hmCtx.lineJoin = 'round';
+
+    hmCtx.strokeStyle = 'rgba(72, 168, 204, 0.85)';
+    hmCtx.lineWidth = 2.6;
+    for (const river of SAMPLED_RIVER_SPLINES) {
+      hmCtx.beginPath();
+      river.samples.forEach((s, i) => {
+        const pt = toPx(s.x, s.z);
+        if (i === 0) hmCtx.moveTo(pt.x, pt.y);
+        else hmCtx.lineTo(pt.x, pt.y);
+      });
+      hmCtx.stroke();
     }
 
-    this._syncWorldMarkers();
+    hmCtx.strokeStyle = 'rgba(202, 170, 114, 0.78)';
+    hmCtx.lineWidth = 2.0;
+    for (const road of SAMPLED_ROAD_SPLINES) {
+      hmCtx.beginPath();
+      road.samples.forEach((s, i) => {
+        const pt = toPx(s.x, s.z);
+        if (i === 0) hmCtx.moveTo(pt.x, pt.y);
+        else hmCtx.lineTo(pt.x, pt.y);
+      });
+      hmCtx.stroke();
+    }
+    hmCtx.restore();
   }
 
   update(dt = 1 / 60) {

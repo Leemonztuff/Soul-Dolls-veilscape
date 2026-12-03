@@ -3,6 +3,7 @@ import { terrainHeight } from '../world/Terrain.js';
 import { WispFiend } from './Enemies.js';
 import { resolveBossHit, canStartFinisher, burnDps } from './combatMath.js';
 import { disposeObjectTree } from '../core/AssetManager.js';
+import { applyAnimeCharacterShader, enableOutlineLayer } from '../core/ToonShaders.js';
 
 // The Hollow Warden — a bark-and-stone colossus that guards the deep wood.
 // Phase 1: slams and summons wisp adds that flank while it holds the centre.
@@ -127,6 +128,8 @@ export class HollowWarden {
     this.onDefeated = null;
     this._proceduralChildren = [...this.group.children];
     this.customModel = null;
+    applyAnimeCharacterShader(this.group, { shadowTint: 0x292142, rimColor: 0x9cf7db, rimStrength: 0.28 });
+    enableOutlineLayer(this.group, true);
   }
 
   applyCustomModel(modelStore) {
@@ -141,6 +144,7 @@ export class HollowWarden {
       this.customModel = adapter;
       this.group.add(adapter.root);
     }
+    enableOutlineLayer(this.group, true);
   }
 
   dispose() {

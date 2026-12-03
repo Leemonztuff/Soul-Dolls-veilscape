@@ -4,6 +4,7 @@ import { biomeAt, biomeElevationModifier, BIOMES, BIOME_TEMPERATE, BIOME_MAGICAL
 import { isLowEndMobile, prefersTouchLayout } from '../util/deviceProfile.js';
 import { buildHydraulicField, sampleHydraulicField, sampleDelta, sampleFlow } from './HydraulicErosion.js';
 import { WorldPartition } from './WorldPartition.js';
+import { distanceToSplineRiver } from './Splines.js';
 
 // Heightfield terrain around the academy and the expanded regions.
 // Height sampling is a pure deterministic function so gameplay code
@@ -44,11 +45,13 @@ function mountainThresholdDistance(x, z) {
  * The raw noise/plateau/lake heightfield before hydraulic erosion. The erosion
  * field must be simulated against this stable surface to stay deterministic.
  */
-export function baseTerrainHeight(x, z, seed = DEFAULT_TERRAIN_SEED) {
+export function baseTerrainHeight(x, z, seed = DEFAULT_TERRAIN_SEED, options = {}) {
   const bioSeed = seed === DEFAULT_TERRAIN_SEED ? DEFAULT_BIOME_SEED : seed + 90;
+  const scale = options?.elevationScale ?? 0.004;
+  const oct = options?.octaves ?? 5;
 
   // Base rolling hills
-  let h = fbm2D(x * 0.004, z * 0.004, { octaves: 5, seed }) * 34 - 10;
+  let h = fbm2D(x * scale, z * scale, { octaves: oct, seed }) * 34 - 10;
 
   // Biome-specific elevation modification with continuous organic blending
   const bio = biomeAt(x, z, bioSeed);
@@ -58,7 +61,7 @@ export function baseTerrainHeight(x, z, seed = DEFAULT_TERRAIN_SEED) {
   const distFromCenter = Math.hypot(x, z);
   const mountainStart = mountainThresholdDistance(x, z);
   const mountainMask = THREE.MathUtils.smoothstep(distFromCenter, mountainStart, mountainStart + 160);
-  h += ridgedFbm2D(x * 0.0035, z * 0.0035, { octaves: 5, seed: seed + 12 }) * 190 * mountainMask;
+  h += ridgedFbm2D(x * 0.0035, z * 0.0035, { octaves: oct, seed: seed + 12 }) * 190 * mountainMask;
 
   // Castle plateau: smooth raised disc (preserved exactly at original position and radius)
   const dCastle = Math.hypot(x - CASTLE_PLATEAU.x, z - CASTLE_PLATEAU.z);
@@ -90,14 +93,21 @@ function erosionProtection(x, z) {
   return mask;
 }
 
-function getErosionField(seed) {
-  let field = _erosionFields.get(seed);
+function erosionFieldKey(seed, options = {}) {
+  const scale = options?.elevationScale ?? 0.004;
+  const oct = options?.octaves ?? 5;
+  return `${seed}:${scale}:${oct}`;
+}
+
+function getErosionField(seed, options = {}) {
+  const key = erosionFieldKey(seed, options);
+  let field = _erosionFields.get(key);
   if (!field) {
     field = buildHydraulicField({
       seed,
       size: SIZE,
       resolution: EROSION_RESOLUTION,
-      heightAt: (x, z) => baseTerrainHeight(x, z, seed),
+      heightAt: (x, z) => baseTerrainHeight(x, z, seed, options),
       protect: erosionProtection,
       iterations: EROSION_ITERATIONS,
       rainfall: 1,
@@ -105,25 +115,25 @@ function getErosionField(seed) {
       depositRate: 0.2,
       smoothing: 0.14,
     });
-    _erosionFields.set(seed, field);
+    _erosionFields.set(key, field);
   }
   return field;
 }
 
 /** Height after hydraulic erosion. */
-export function terrainHeight(x, z, seed = DEFAULT_TERRAIN_SEED) {
-  const field = getErosionField(seed);
-  return baseTerrainHeight(x, z, seed) + sampleDelta(field, x, z);
+export function terrainHeight(x, z, seed = DEFAULT_TERRAIN_SEED, options = {}) {
+  const field = getErosionField(seed, options);
+  return baseTerrainHeight(x, z, seed, options) + sampleDelta(field, x, z);
 }
 
 /** Normalized drainage/flow value (0 dry ridge .. 1 river channel). */
-export function flowAt(x, z, seed = DEFAULT_TERRAIN_SEED) {
-  return sampleFlow(getErosionField(seed), x, z);
+export function flowAt(x, z, seed = DEFAULT_TERRAIN_SEED, options = {}) {
+  return sampleFlow(getErosionField(seed, options), x, z);
 }
 
 /** Erosion delta and flow for a point, used by the world-gen studio. */
-export function erosionAt(x, z, seed = DEFAULT_TERRAIN_SEED) {
-  return sampleHydraulicField(getErosionField(seed), x, z);
+export function erosionAt(x, z, seed = DEFAULT_TERRAIN_SEED, options = {}) {
+  return sampleHydraulicField(getErosionField(seed, options), x, z);
 }
 
 export const WATER_LEVEL = -2.2;
@@ -162,6 +172,14 @@ export const PATH_SEGMENTS = [
 export const PATH_POINTS = PATH_SEGMENTS[0];
 
 /**
+ * Distance from (x, z) to the nearest authored river channel. Backed by the
+ * spline library so merged terrain systems agree on river geometry.
+ */
+export function distanceToRiver(x, z) {
+  return distanceToSplineRiver(x, z);
+}
+
+/**
  * Calculates distance from (x, z) to the nearest road segment in the network.
  */
 export function distanceToPath(x, z) {
@@ -189,6 +207,7 @@ function disposeTerrainGroup(group) {
 export class Terrain {
   constructor(scene, seed = DEFAULT_TERRAIN_SEED, options = {}) {
     this.seed = seed;
+    this.options = options ?? {};
     this.scene = scene;
     this._shader = null;
     this.hexSkinEnabled = false;
@@ -196,7 +215,7 @@ export class Terrain {
     this.segments = options.segments ?? (isLowEndMobile() ? 160 : (prefersTouchLayout() ? 192 : SEGMENTS));
 
     this.material = this._createMaterial();
-    this._grid = this._buildGrid(seed, this.segments);
+    this._grid = this._buildGrid(seed, this.segments, this.options);
 
     const chunkSize = SIZE / CHUNK_GRID;
     this.partition = new WorldPartition(scene, {
@@ -293,7 +312,7 @@ float tNoise(vec2 p) {
     return mat;
   }
 
-  _buildGrid(seed, segments) {
+  _buildGrid(seed, segments, options = {}) {
     const count = (segments + 1) * (segments + 1);
     const heights = new Float32Array(count);
     const colors = new Float32Array(count * 3);
@@ -314,7 +333,7 @@ float tNoise(vec2 p) {
       for (let i = 0; i <= segments; i++) {
         const x = -SIZE / 2 + i * step;
         const index = j * (segments + 1) + i;
-        const h = terrainHeight(x, z, seed);
+        const h = terrainHeight(x, z, seed, options);
         heights[index] = h;
 
         // Query continuous biome weights
@@ -354,7 +373,7 @@ float tNoise(vec2 p) {
         tmp.copy(grassCol).lerp(grassDryCol, n);
 
         // Slope estimate via finite difference
-        const s = Math.abs(terrainHeight(x + 2, z, seed) - h) + Math.abs(terrainHeight(x, z + 2, seed) - h);
+        const s = Math.abs(terrainHeight(x + 2, z, seed, options) - h) + Math.abs(terrainHeight(x, z + 2, seed, options) - h);
         const slope = THREE.MathUtils.smoothstep(s, 1.2, 3.5);
         tmp.lerp(rockCol, slope);
 

@@ -9,6 +9,7 @@ import {
   getBuildingAssetManager,
 } from './BuildingAssets.js';
 import { createBillboard } from './Billboards.js';
+import { applyRampToonShader } from '../core/ToonShaders.js';
 
 export const MOONSTONE_SANCTUARY = { x: -330, z: -190, r: 26 };
 export const SUNKEN_WATCHTOWER = { x: 330, z: -30, r: 24 };
@@ -67,6 +68,7 @@ export class BiomeLandmarks {
     this.buildForestClearings(rng);
 
     this.mergeStats = mergeStatics(this.group, { cellSize: 60 });
+    applyRampToonShader(this.group, { strength: 0.80 });
     scene.add(this.group);
   }
 

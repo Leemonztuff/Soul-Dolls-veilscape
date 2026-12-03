@@ -76,25 +76,25 @@ export class GradingPass extends ShaderPass {
     // Night: crush shadows toward blue, lower saturation
     const night = 1 - dayness;
     u.uLift.value.set(
-      -0.008 + 0.004 * night,
-      -0.006 + 0.006 * night,
-      0.004 + 0.022 * night);
+      0.004 - 0.006 * night,
+      0.006 - 0.004 * night,
+      0.010 + 0.016 * night);
     u.uGain.value.set(
-      1.02 - 0.06 * night + 0.05 * duskness,
-      1.01 - 0.08 * night + 0.01 * duskness,
-      0.99 - 0.02 * night - 0.05 * duskness);
-    u.uGamma.value = 1.0 + 0.06 * night;
-    u.uSaturation.value = 1.10 - 0.28 * night - 0.22 * dim + 0.10 * duskness - 0.10 * snow;
-    u.uContrast.value = 1.07 - 0.08 * dim + 0.03 * duskness;
+      1.03 - 0.06 * night + 0.05 * duskness,
+      1.03 - 0.08 * night + 0.01 * duskness,
+      1.01 - 0.02 * night - 0.05 * duskness);
+    u.uGamma.value = 1.0 + 0.05 * night;
+    u.uSaturation.value = 1.14 - 0.28 * night - 0.22 * dim + 0.10 * duskness - 0.10 * snow;
+    u.uContrast.value = 1.04 - 0.07 * dim + 0.03 * duskness;
     // Dusk pushes the highlight split warmer; storms go cold and flat
     u.uSplitHighlight.value.set(
-      0.05 + 0.09 * duskness - 0.03 * dim,
+      0.045 + 0.09 * duskness - 0.03 * dim,
       0.025 + 0.03 * duskness - 0.01 * dim,
-      -0.02 - 0.03 * duskness + 0.05 * dim + 0.04 * snow);
+      -0.015 - 0.03 * duskness + 0.05 * dim + 0.04 * snow);
     u.uSplitShadow.value.set(
       0.01 + 0.01 * snow,
-      0.045 + 0.02 * night + 0.02 * snow,
-      0.09 + 0.06 * night + 0.05 * dim + 0.05 * snow);
-    u.uVignette.value = 0.30 + 0.16 * night + 0.10 * dim;
+      0.035 + 0.02 * night + 0.02 * snow,
+      0.075 + 0.06 * night + 0.05 * dim + 0.05 * snow);
+    u.uVignette.value = 0.15 + 0.18 * night + 0.10 * dim;
   }
 }

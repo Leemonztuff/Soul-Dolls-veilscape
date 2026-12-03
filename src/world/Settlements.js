@@ -8,6 +8,7 @@ import {
   getBuildingAssetManager,
 } from './BuildingAssets.js';
 import { createBillboard } from './Billboards.js';
+import { applyRampToonShader } from '../core/ToonShaders.js';
 
 // Two hand-placed landmarks that give the valley somewhere to go:
 //   Mirefall — a lakeside hamlet of thatched cottages, dock and well.
@@ -44,6 +45,7 @@ export class Settlements {
     // Cottages and standing stones never move: batch each cluster down to a
     // few draw calls. The cell size keeps village and ruin separately cullable.
     this.mergeStats = mergeStatics(this.group, { cellSize: 60 });
+    applyRampToonShader(this.group, { strength: 0.80 });
     scene.add(this.group);
   }
 
@@ -58,11 +60,36 @@ export class Settlements {
     return m;
   }
 
+  // 3D Lantern using farol.glb model via hydrateBuildingAnchor
+  _createLantern(cx, cz, rot = 0) {
+    const y = terrainHeight(cx, cz);
+    const anchor = new THREE.Group();
+    anchor.userData.dynamic = true;
+    anchor.position.set(cx, y, cz);
+    anchor.rotation.y = rot;
+    this.group.add(anchor);
+
+    const fallback = new THREE.Group();
+    fallback.name = '__fallbackBuilding';
+    const postMat = new THREE.MeshStandardMaterial({ color: 0x33281d, roughness: 0.9 });
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 2.2, 8), postMat);
+    post.position.y = 1.1;
+    fallback.add(post);
+    anchor.add(fallback);
+
+    const light = new THREE.PointLight(0xffb43c, 1.2, 7);
+    light.position.set(0, 2.2, 0);
+    anchor.add(light);
+
+    this._houseAnchors.push({ anchor, targetHeight: 2.4 });
+    hydrateBuildingAnchor(anchor, 'farol', 2.4);
+  }
+
   // ---------------- Mirefall ----------------
   buildVillage(rng) {
     const { x: vx, z: vz } = VILLAGE;
 
-    const cottage = (cx, cz, rot, w, d, h) => {
+    const cottage = (cx, cz, rot, w, d, h, kind = 'house') => {
       const y = terrainHeight(cx, cz);
       const anchor = new THREE.Group();
       anchor.userData.dynamic = true;
@@ -116,16 +143,20 @@ export class Settlements {
       });
 
       this._houseAnchors.push({ anchor, targetHeight });
-      hydrateBuildingAnchor(anchor, 'house', targetHeight);
+      hydrateBuildingAnchor(anchor, kind, targetHeight);
     };
 
-    // Cottages arranged around a green, backs to the water
+    // Cottages arranged around a green, backs to the water (using diverse building models: house, watchtower, build01, hause)
+    const buildingKinds = ['house', 'build01', 'hause', 'watchtower', 'house', 'hause', 'build01'];
     const layout = [
       [-16, -10, 0.3], [-4, -16, -0.2], [10, -12, 0.5], [18, 0, 1.2],
       [12, 14, 2.4], [-2, 18, 3.0], [-16, 10, -1.1],
     ];
+    let idx = 0;
     for (const [dx, dz, rot] of layout) {
-      cottage(vx + dx, vz + dz, rot, 5.5 + rng() * 2, 4.5 + rng() * 1.5, 3.2 + rng() * 0.8);
+      const kind = buildingKinds[idx % buildingKinds.length];
+      idx++;
+      cottage(vx + dx, vz + dz, rot, 5.5 + rng() * 2, 4.5 + rng() * 1.5, 3.2 + rng() * 0.8, kind);
     }
 
     // Well on the green
@@ -184,12 +215,9 @@ export class Settlements {
       this.group.add(awn);
     }
 
-    // Faroles de ciudad y vallas decorativas (faroles_ciudad.png, fence.png)
-    for (const [lx, lz] of [[vx - 8, vz - 8], [vx + 8, vz - 8], [vx, vz - 18]]) {
-      const ly = terrainHeight(lx, lz);
-      const lantern = createBillboard('faroles_ciudad.png', 1.2, 2.4);
-      lantern.position.set(lx, ly + 1.2, lz);
-      this.group.add(lantern);
+    // Faroles 3D de ciudad y vallas decorativas
+    for (const [lx, lz] of [[vx - 8, vz - 8], [vx + 8, vz - 8], [vx, vz - 18], [vx - 12, vz + 6], [vx + 12, vz + 6]]) {
+      this._createLantern(lx, lz);
     }
     for (let f = 0; f < 6; f++) {
       const fx = vx - 14 + f * 4.5;

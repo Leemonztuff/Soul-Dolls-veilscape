@@ -20,6 +20,7 @@ export function createBillboard(filename, width = 2, height = 3, options = {}) {
   const tex = getBillboardTexture(filename);
   const mat = new THREE.SpriteMaterial({
     map: tex,
+    color: options.color ?? 0xf3f5ef,
     transparent: true,
     alphaTest: 0.15,
     depthWrite: options.depthWrite ?? false,

@@ -1,1 +1,58 @@
 @import "tailwindcss";
+
+@layer base {
+  body {
+    font-family: 'Pixelify Sans', sans-serif;
+    background-color: #0b090e;
+    color: #f1e6c8;
+  }
+}
+
+.font-jacquard { font-family: 'Jacquard 24', serif; }
+.font-pixel { font-family: 'Pixelify Sans', sans-serif; }
+.font-silkscreen { font-family: 'Silkscreen', monospace; }
+.font-lore { font-family: 'IM Fell English', serif; }
+
+/* SoulDolls Brand Bible Panel and Button utility styles */
+.souldolls-panel {
+  background: #14111c;
+  border: 4px solid #a67f46;
+  box-shadow: 4px 4px 0px #0b090e;
+  border-radius: 0px;
+  position: relative;
+}
+
+.souldolls-titlebar {
+  background: #24123a;
+  border-bottom: 2px solid #5c4227;
+  font-family: 'Pixelify Sans', sans-serif;
+  letter-spacing: 2px;
+  color: #f1e6c8;
+  text-align: center;
+  padding: 8px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.souldolls-btn {
+  background: linear-gradient(180deg, #c2234b, #911934);
+  border: 2px solid #e33e66;
+  box-shadow: 3px 3px 0px #0b090e;
+  color: #fff9ef;
+  font-family: 'Silkscreen', monospace;
+  font-size: 11px;
+  letter-spacing: 1px;
+  padding: 8px 16px;
+  cursor: pointer;
+  border-radius: 0px;
+  transition: transform 0.1s, background 0.1s;
+}
+
+.souldolls-btn:hover {
+  background: linear-gradient(180deg, #e33e66, #c2234b);
+}
+
+.souldolls-btn:active {
+  transform: translate(2px, 2px);
+  box-shadow: 1px 1px 0px #0b090e;
+}

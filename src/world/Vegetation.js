@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { terrainHeight, WATER_LEVEL, CASTLE_PLATEAU, LAKE, distanceToPath, biomeAt } from './Terrain.js';
+import { terrainHeight, WATER_LEVEL, CASTLE_PLATEAU, LAKE, distanceToPath, distanceToRiver, biomeAt, DEFAULT_TERRAIN_SEED } from './Terrain.js';
 import { BIOMES, BIOME_TEMPERATE, BIOME_MAGICAL, BIOME_SWAMP } from './Biomes.js';
 import { MOONSTONE_SANCTUARY, SUNKEN_WATCHTOWER, HERMIT_OVERLOOK } from './BiomeLandmarks.js';
 import { makeRng } from '../util/noise.js';
@@ -17,10 +17,10 @@ import { WorldPartition } from './WorldPartition.js';
 // wetland scrub, arid rock or meadow. The resulting sprites are streamed in
 // 110-unit chunks by WorldPartition.
 
-function canPlace(x, z) {
-  const h = terrainHeight(x, z);
+function canPlace(x, z, seed = DEFAULT_TERRAIN_SEED, options = {}) {
+  const h = terrainHeight(x, z, seed, options);
   if (h < WATER_LEVEL + 1.1 || h > 65) return false;
-  const slope = Math.abs(terrainHeight(x + 2, z) - h) + Math.abs(terrainHeight(x, z + 2) - h);
+  const slope = Math.abs(terrainHeight(x + 2, z, seed, options) - h) + Math.abs(terrainHeight(x, z + 2, seed, options) - h);
   if (slope > 2.3) return false;
 
   const dCastle = Math.hypot(x - CASTLE_PLATEAU.x, z - CASTLE_PLATEAU.z);
@@ -45,9 +45,10 @@ export function isInsideBuildingRect(x, z, buildingRects, margin = 0) {
   return false;
 }
 
-export function canPlaceTreeAt(x, z, buildingRects = [], clearings = []) {
-  if (!canPlace(x, z)) return false;
+export function canPlaceTreeAt(x, z, buildingRects = [], clearings = [], seed = DEFAULT_TERRAIN_SEED, options = {}) {
+  if (!canPlace(x, z, seed, options)) return false;
   if (distanceToPath(x, z) < 4.2) return false;
+  if (distanceToRiver(x, z) < 4.8) return false;
   if (clearings.some((c) => Math.hypot(x - c.x, z - c.z) < c.r)) return false;
   if (isInsideBuildingRect(x, z, buildingRects, 1.8)) return false;
   return true;
@@ -99,9 +100,19 @@ function pickTreeTexture(eco, rng) {
 }
 
 export class Vegetation {
-  constructor(scene, buildingRects = [], clearings = []) {
+  constructor(
+    scene,
+    buildingRects = [],
+    clearings = [],
+    vegDensityMultiplier = 1.0,
+    terrainSeed = DEFAULT_TERRAIN_SEED,
+    terrainOptions = {}
+  ) {
     this.buildingRects = buildingRects;
     this.clearings = clearings;
+    this.vegDensityMultiplier = Number.isFinite(vegDensityMultiplier) ? vegDensityMultiplier : 1.0;
+    this.terrainSeed = terrainSeed ?? DEFAULT_TERRAIN_SEED;
+    this.terrainOptions = terrainOptions ?? {};
     const inClearing = (x, z) =>
       clearings.some((c) => Math.hypot(x - c.x, z - c.z) < c.r);
 
@@ -141,7 +152,7 @@ export class Vegetation {
   }
 
   _scatterTrees(rng, lowEnd, mobile) {
-    const maxTrees = lowEnd ? 350 : (mobile ? 600 : 900);
+    const maxTrees = Math.round((lowEnd ? 350 : (mobile ? 600 : 900)) * this.vegDensityMultiplier);
     const radius = lowEnd ? 21 : (mobile ? 16.5 : 13);
     const points = poissonDiscSampling({
       x0: -490,
@@ -158,9 +169,9 @@ export class Vegetation {
     for (const point of points) {
       if (placed >= maxTrees) break;
       const { x, z } = point;
-      if (!canPlaceTreeAt(x, z, this.buildingRects, this.clearings)) continue;
+      if (!canPlaceTreeAt(x, z, this.buildingRects, this.clearings, this.terrainSeed, this.terrainOptions)) continue;
 
-      const eco = ecosystemAt(x, z);
+      const eco = ecosystemAt(x, z, this.terrainSeed);
       const chance = clamp01(eco.suitability.tree * 1.32);
       if (rng() > chance) continue;
 
@@ -177,7 +188,7 @@ export class Vegetation {
   }
 
   _scatterProps(rng, lowEnd, mobile, buildingRects, inClearing) {
-    const maxProps = lowEnd ? 280 : (mobile ? 480 : 700);
+    const maxProps = Math.round((lowEnd ? 280 : (mobile ? 480 : 700)) * this.vegDensityMultiplier);
     const radius = lowEnd ? 15 : (mobile ? 12 : 9.5);
     const points = poissonDiscSampling({
       x0: -500,
@@ -194,13 +205,14 @@ export class Vegetation {
     for (const point of points) {
       if (placed >= maxProps) break;
       const { x, z } = point;
-      const h = terrainHeight(x, z);
+      const h = terrainHeight(x, z, this.terrainSeed, this.terrainOptions);
       if (h < WATER_LEVEL + 0.4 || h > 80) continue;
       if (distanceToPath(x, z) < 3.0) continue;
+      if (distanceToRiver(x, z) < 4.2) continue;
       if (inClearing(x, z)) continue;
       if (isInsideBuildingRect(x, z, buildingRects, 0.8)) continue;
 
-      const eco = ecosystemAt(x, z);
+      const eco = ecosystemAt(x, z, this.terrainSeed);
       const chance = clamp01(0.16 + eco.suitability.resource * 0.82);
       if (rng() > chance) continue;
 
@@ -223,7 +235,7 @@ export class Vegetation {
   }
 
   _scatterGrass(rng, lowEnd, mobile, buildingRects) {
-    const count = lowEnd ? 1200 : (mobile ? 2200 : 4500);
+    const count = Math.round((lowEnd ? 1200 : (mobile ? 2200 : 4500)) * this.vegDensityMultiplier);
     const radius = lowEnd ? 9 : (mobile ? 5.2 : 3.9);
     const points = poissonDiscSampling({
       x0: -154,
@@ -241,12 +253,13 @@ export class Vegetation {
     for (const point of points) {
       if (placed >= count) break;
       const { x, z } = point;
-      const h = terrainHeight(x, z);
+      const h = terrainHeight(x, z, this.terrainSeed, this.terrainOptions);
       if (h < WATER_LEVEL + 0.5 || h > 65) continue;
       if (distanceToPath(x, z) < 2.0) continue;
+      if (distanceToRiver(x, z) < 3.4) continue;
       if (isInsideBuildingRect(x, z, buildingRects)) continue;
 
-      const eco = ecosystemAt(x, z);
+      const eco = ecosystemAt(x, z, this.terrainSeed);
       const chance = clamp01(eco.masks.meadow * 0.88 + eco.masks.wetland * 0.5 + eco.masks.forest * 0.24);
       if (rng() > chance) continue;
 
