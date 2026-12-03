@@ -10,6 +10,7 @@ import { Classroom, MovingStair } from './Classroom.js';
 import { BiomeLandmarks } from './BiomeLandmarks.js';
 import { setBuildingAssetManager } from './BuildingAssets.js';
 import { generateEnemySpawns } from './Ecosystem.js';
+import { HexTerrainSkin } from './HexTerrainSkin.js';
 import { resolveCapsuleColliders, ledgeHeight } from '../util/collisionMath.js';
 import { isLowEndMobile, prefersTouchLayout } from '../util/deviceProfile.js';
 
@@ -89,6 +90,20 @@ export class World {
         if (fb) assetManager.markPersistent(fb);
       }
     }
+
+    // Wesnoth-style hex skin. Loaded asynchronously so gameplay can start
+    // immediately; if the curated tiles are missing the terrain keeps its
+    // original material.
+    this.hexSkin = new HexTerrainSkin(this.terrain, { seed: this.terrain.seed });
+    this.hexSkinReady = this.hexSkin.enable()
+      .then((result) => {
+        if (result && assetManager) assetManager.markPersistent(result.texture);
+        return result;
+      })
+      .catch((err) => {
+        console.warn('[hex-skin] disabled:', err?.message ?? err);
+        return null;
+      });
     // Spatial hash for colliders so per-frame queries stay cheap.
     this.cellSize = 24;
     this.grid = new Map();

@@ -191,6 +191,8 @@ export class Terrain {
     this.seed = seed;
     this.scene = scene;
     this._shader = null;
+    this.hexSkinEnabled = false;
+    this.hexBlend = 0;
     this.segments = options.segments ?? (isLowEndMobile() ? 160 : (prefersTouchLayout() ? 192 : SEGMENTS));
 
     this.material = this._createMaterial();
@@ -239,6 +241,7 @@ export class Terrain {
       shader.uniforms.uWet = { value: 0 };
       shader.uniforms.uSnow = { value: 0 };
       shader.uniforms.uDetail = { value: isLowEndMobile() ? 0 : 1 };
+      shader.uniforms.uHexBlend = { value: this.hexBlend };
       this._shader = shader;
       shader.vertexShader = 'varying vec3 vTWorld;\n' + shader.vertexShader.replace(
         '#include <begin_vertex>',
@@ -249,6 +252,7 @@ export class Terrain {
 uniform float uWet;
 uniform float uSnow;
 uniform float uDetail;
+uniform float uHexBlend;
 float tHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float tNoise(vec2 p) {
   vec2 i = floor(p), f = fract(p);
@@ -257,6 +261,14 @@ float tNoise(vec2 p) {
              mix(tHash(i + vec2(0.0, 1.0)), tHash(i + vec2(1.0, 1.0)), u.x), u.y);
 }
 ` + shader.fragmentShader.replace(
+        '#include <color_fragment>',
+        `#ifdef USE_COLOR
+          vec3 baseTint = vColor.rgb;
+          float tintLum = dot(vColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+          float hexTint = mix(0.80, 1.14, smoothstep(0.01, 0.36, tintLum));
+          diffuseColor.rgb *= mix(baseTint, vec3(hexTint), uHexBlend);
+        #endif`
+      ).replace(
         '#include <map_fragment>',
         `#include <map_fragment>
         {
@@ -598,6 +610,40 @@ float tNoise(vec2 p) {
 
   setSnow(s) {
     if (this._shader) this._shader.uniforms.uSnow.value = s;
+  }
+
+  /** Use a baked hex texture as the ground albedo. */
+  setHexTexture(texture, blend = 1) {
+    if (!texture) {
+      this.clearHexTexture();
+      return;
+    }
+    this.hexSkinEnabled = true;
+    this.hexBlend = blend;
+    texture.wrapS = THREE.ClampToEdgeWrapping;
+    texture.wrapT = THREE.ClampToEdgeWrapping;
+    texture.repeat.set(1, 1);
+    texture.offset.set(0, 0);
+    texture.needsUpdate = true;
+    this.material.map = texture;
+    this.material.needsUpdate = true;
+    if (this._shader) this._shader.uniforms.uHexBlend.value = blend;
+  }
+
+  setHexBlend(blend) {
+    this.hexBlend = blend;
+    if (this._shader) this._shader.uniforms.uHexBlend.value = blend;
+  }
+
+  /** Restore the original photographic ground material. */
+  clearHexTexture() {
+    this.hexSkinEnabled = false;
+    this.hexBlend = 0;
+    if (this.material.map !== this.groundGrassTex) {
+      this.material.map = this.groundGrassTex;
+      this.material.needsUpdate = true;
+    }
+    if (this._shader) this._shader.uniforms.uHexBlend.value = 0;
   }
 
   // Draped dirt ribbon following all PATH_SEGMENTS in the network

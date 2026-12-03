@@ -5,6 +5,10 @@ import { VILLAGE, RUINS } from '../world/Settlements.js';
 import { MOONSTONE_SANCTUARY, SUNKEN_WATCHTOWER, HERMIT_OVERLOOK } from '../world/BiomeLandmarks.js';
 import { CAVERN } from '../world/Cavern.js';
 import { BOSS_ARENA } from '../combat/Boss.js';
+import { BIOME_MAGICAL, BIOME_SWAMP } from '../world/Biomes.js';
+import { classifyHex } from '../world/HexTerrainMap.js';
+import { hexCorners, hexesInBounds } from '../world/HexGrid.js';
+import { WESNOTH_FAMILIES } from '../world/wesnothTiles.js';
 
 // Herramienta de visualización de datos y editor de reglas de generación procedimental.
 // Muestra un mapa de calor interactivo en tiempo real con elevaciones, biomas,
@@ -27,7 +31,14 @@ export class WorldGenStudioPanel {
       biomeThreshold: 0.5,
     };
 
-    this.activeLayer = 'biome'; // biome | elevation | vegetation | pois
+    this.activeLayer = 'biome'; // biome | elevation | vegetation | pois | hex
+    this.hex = {
+      size: 24,
+      resolution: 2048,
+      twoSided: false,
+      style: 'long',
+    };
+    this._hexCache = null;
     this._buildDOM();
   }
 
@@ -38,6 +49,7 @@ export class WorldGenStudioPanel {
       el.style.display = this.open ? 'flex' : 'none';
       if (this.open) {
         this._updateStats();
+        this._refreshHexControls();
         this.redraw();
       }
     }
@@ -202,6 +214,7 @@ export class WorldGenStudioPanel {
               <button class="wgs-btn" data-layer="flow">Flujo / Erosión</button>
               <button class="wgs-btn" data-layer="ecosystem">Ecosistema</button>
               <button class="wgs-btn" data-layer="streaming">Chunks</button>
+              <button class="wgs-btn" data-layer="hex">Hex Wesnoth</button>
             </div>
           </div>
           <div>
@@ -236,6 +249,40 @@ export class WorldGenStudioPanel {
           <div class="wgs-btn-row">
             <button class="wgs-btn" id="wgs-reset-btn">Restaurar</button>
             <button class="wgs-btn primary" id="wgs-apply-btn">Aplicar Reglas</button>
+          </div>
+          <div>
+            <div class="wgs-section-title">Skin Hex (Wesnoth)</div>
+            <div class="wgs-control-group" style="margin-bottom:12px;">
+              <label><span>Tamaño de hex</span><span id="wgs-val-hex-size">24 u</span></label>
+              <input type="range" id="wgs-hex-size" min="12" max="48" step="4" value="24">
+            </div>
+            <div class="wgs-control-group" style="margin-bottom:12px;">
+              <label><span>Estilo de transición</span></label>
+              <select id="wgs-hex-style" style="background:#131b29;border:1px solid rgba(190,210,235,0.25);color:#fff;padding:6px 10px;border-radius:6px;font-size:13px;width:100%;">
+                <option value="long">Largo (bordes suaves)</option>
+                <option value="medium">Medio</option>
+                <option value="abrupt">Abrupto</option>
+              </select>
+            </div>
+            <div class="wgs-control-group" style="margin-bottom:12px;">
+              <label><span>Caras de transición</span></label>
+              <select id="wgs-hex-sides" style="background:#131b29;border:1px solid rgba(190,210,235,0.25);color:#fff;padding:6px 10px;border-radius:6px;font-size:13px;width:100%;">
+                <option value="one">Una cara (más limpio)</option>
+                <option value="two">Dos caras (más Wesnoth)</option>
+              </select>
+            </div>
+            <div class="wgs-control-group" style="margin-bottom:12px;">
+              <label><span>Resolución de textura</span></label>
+              <select id="wgs-hex-resolution" style="background:#131b29;border:1px solid rgba(190,210,235,0.25);color:#fff;padding:6px 10px;border-radius:6px;font-size:13px;width:100%;">
+                <option value="1024">1024² (móvil)</option>
+                <option value="2048" selected>2048² (equilibrado)</option>
+                <option value="4096">4096² (inspección)</option>
+              </select>
+            </div>
+            <div class="wgs-btn-row">
+              <button class="wgs-btn" id="wgs-hex-toggle">Desactivar skin</button>
+              <button class="wgs-btn primary" id="wgs-hex-rebake">Rehacer textura</button>
+            </div>
           </div>
         </div>
         <div class="wgs-viewport">
@@ -307,6 +354,75 @@ export class WorldGenStudioPanel {
       this.redraw();
     };
 
+    const hexSizeIn = el.querySelector('#wgs-hex-size');
+    const hexStyleIn = el.querySelector('#wgs-hex-style');
+    const hexSidesIn = el.querySelector('#wgs-hex-sides');
+    const hexResolutionIn = el.querySelector('#wgs-hex-resolution');
+
+    hexSizeIn.oninput = (e) => {
+      this.hex.size = parseInt(e.target.value, 10) || 24;
+      el.querySelector('#wgs-val-hex-size').textContent = `${this.hex.size} u`;
+      this._hexCache = null;
+      if (this.activeLayer === 'hex') this.redraw();
+    };
+    hexStyleIn.onchange = (e) => {
+      this.hex.style = e.target.value;
+    };
+    hexSidesIn.onchange = (e) => {
+      this.hex.twoSided = e.target.value === 'two';
+    };
+    hexResolutionIn.onchange = (e) => {
+      this.hex.resolution = parseInt(e.target.value, 10) || 2048;
+    };
+
+    el.querySelector('#wgs-hex-toggle').onclick = async () => {
+      const skin = this.world?.hexSkin;
+      if (!skin) {
+        this.onToast?.('La skin hex no está disponible en este mundo');
+        return;
+      }
+      if (skin.enabled) {
+        skin.disable();
+        this.onToast?.('Skin hex desactivada; terreno original restaurado');
+      } else {
+        this.onToast?.('Generando textura hex…');
+        try {
+          await skin.enable(this._hexOptions());
+          this.onToast?.('Skin hex activada');
+        } catch (err) {
+          this.onToast?.(`No se pudo activar la skin hex: ${err?.message ?? err}`);
+        }
+      }
+      this._refreshHexControls();
+      this._updateStats();
+    };
+
+    el.querySelector('#wgs-hex-rebake').onclick = async () => {
+      const skin = this.world?.hexSkin;
+      if (!skin) {
+        this.onToast?.('La skin hex no está disponible en este mundo');
+        return;
+      }
+      this.onToast?.('Rehaciendo textura hex…');
+      try {
+        const result = await skin.rebake(this._hexOptions());
+        if (result) {
+          this.onToast?.(
+            `Textura hex ${result.stats.resolution}²: ${result.stats.hexCount} hexes, ` +
+            `${result.stats.transitionCount} transiciones, ${result.stats.uniqueTiles} tiles`,
+          );
+        } else {
+          this.onToast?.('Rebake cancelado');
+        }
+      } catch (err) {
+        this.onToast?.(`No se pudo rehacer la textura hex: ${err?.message ?? err}`);
+      }
+      this._refreshHexControls();
+      this._updateStats();
+    };
+
+    this._refreshHexControls();
+
     el.querySelector('#wgs-apply-btn').onclick = () => {
       this.onToast?.('Reglas de generación procedimental aplicadas al mundo');
       this.toggle(false);
@@ -335,6 +451,104 @@ export class WorldGenStudioPanel {
     };
   }
 
+  _hexOptions() {
+    const style = this.hex.style;
+    const styleOverrides = {
+      green: style,
+      dry: style,
+      semiDry: style,
+      leafLitter: 'long',
+    };
+    return {
+      seed: this.world?.terrain?.seed ?? 11,
+      size: this.hex.size,
+      resolution: this.hex.resolution,
+      twoSided: this.hex.twoSided,
+      styleOverrides,
+    };
+  }
+
+  _refreshHexControls() {
+    const btn = document.getElementById('wgs-hex-toggle');
+    if (!btn) return;
+    const skin = this.world?.hexSkin;
+    btn.textContent = skin && (skin.enabled || skin.texture) ? 'Desactivar skin' : 'Activar skin';
+  }
+
+  _hexPreviewData(worldExtent) {
+    const seed = this.world?.terrain?.seed ?? 11;
+    const size = this.hex.size;
+    if (this._hexCache?.seed === seed && this._hexCache?.size === size) {
+      return this._hexCache;
+    }
+    const hexes = [];
+    const familyCounts = {};
+    for (const { col, row } of hexesInBounds({ size, worldSize: worldExtent })) {
+      const hex = classifyHex(col, row, { size, seed });
+      hexes.push(hex);
+      familyCounts[hex.family] = (familyCounts[hex.family] ?? 0) + 1;
+    }
+    this._hexCache = { seed, size, worldExtent, hexes, familyCounts };
+    return this._hexCache;
+  }
+
+  _drawHexLayer(ctx, size, worldExtent) {
+    const data = this._hexPreviewData(worldExtent);
+    const scale = size / worldExtent;
+    const half = worldExtent / 2;
+    ctx.save();
+    ctx.lineWidth = 0.6;
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.22)';
+    for (const hex of data.hexes) {
+      const corners = hexCorners(hex.col, hex.row, hex.size ?? data.size);
+      ctx.beginPath();
+      for (let i = 0; i < corners.length; i++) {
+        const px = (corners[i].x + half) * scale;
+        const py = (corners[i].z + half) * scale;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fillStyle = WESNOTH_FAMILIES[hex.family]?.color ?? '#4a5568';
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  _drawPois(ctx, size, worldExtent) {
+    const toCanvasCoords = (wx, wz) => ({
+      x: ((wx + worldExtent / 2) / worldExtent) * size,
+      y: ((wz + worldExtent / 2) / worldExtent) * size,
+    });
+
+    const pois = [
+      { name: 'Mirefall', x: VILLAGE.x, z: VILLAGE.z, color: '#d4a84f' },
+      { name: 'Santuario', x: MOONSTONE_SANCTUARY.x, z: MOONSTONE_SANCTUARY.z, color: '#a855f7' },
+      { name: 'Torre Sol', x: SUNKEN_WATCHTOWER.x, z: SUNKEN_WATCHTOWER.z, color: '#06b6d4' },
+      { name: 'Cueva', x: CAVERN.x, z: CAVERN.z, color: '#ef4444' },
+      { name: 'Jefe', x: BOSS_ARENA.x, z: BOSS_ARENA.z, color: '#dc2626' },
+      { name: 'Ruinas', x: RUINS.x, z: RUINS.z, color: '#94a3b8' },
+    ];
+
+    for (const p of pois) {
+      const pt = toCanvasCoords(p.x, p.z);
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, this.activeLayer === 'pois' ? 7 : 5, 0, Math.PI * 2);
+      ctx.fillStyle = p.color;
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#ffffff';
+      ctx.stroke();
+
+      if (this.activeLayer === 'pois') {
+        ctx.fillStyle = '#f2e5c6';
+        ctx.font = '11px sans-serif';
+        ctx.fillText(p.name, pt.x + 10, pt.y + 4);
+      }
+    }
+  }
+
   _updateStats() {
     const el = document.getElementById('wgs-runtime-stats');
     if (!el) return;
@@ -345,12 +559,17 @@ export class WorldGenStudioPanel {
       const lods = (stats.lods ?? []).map((n, i) => `L${i}:${n}`).join(' ');
       return `${stats.loadedChunks}/${stats.totalChunks} chunks · ${lods}`;
     };
+    const hexStats = this.world?.hexSkin?.stats ?? this._hexCache;
+    const hexLine = hexStats
+      ? `${hexStats.hexCount} hexes · ${hexStats.uniqueTiles ?? '—'} tiles · ${hexStats.resolution ? `${hexStats.resolution}²` : `${this.hex.size} u`}`
+      : `pendiente · ${this.hex.size} u · ${this.hex.resolution}²`;
     el.innerHTML = `
       <div><strong style="color:#ffd27a;">Terreno</strong> ${vein(terrain)}</div>
       <div><strong style="color:#ffd27a;">Vegetación</strong> ${vein(vegetation)}</div>
       <div><strong style="color:#ffd27a;">Erosión</strong> flujo D8 · 4 iteraciones · delta máx. ${'-18 m'}</div>
       <div><strong style="color:#ffd27a;">Ecosistema</strong> humedad · temperatura · pendiente · Poisson</div>
       <div><strong style="color:#ffd27a;">Enemigos</strong> ${this.world?.enemySpawns?.length ?? 0} campamentos ecológicos</div>
+      <div><strong style="color:#ffd27a;">Hex</strong> ${hexLine}</div>
     `;
   }
 
@@ -413,6 +632,12 @@ export class WorldGenStudioPanel {
         <div class="wgs-legend-item"><div class="wgs-legend-color" style="background:#1f4f74;"></div>Chunk cargado (L1/L2)</div>
         <div class="wgs-legend-item"><div class="wgs-legend-color" style="background:#1a2230;"></div>Chunk descargado</div>
       `;
+    } else if (this.activeLayer === 'hex') {
+      const keys = ['green', 'leafLitter', 'semiDry', 'dry', 'hills', 'snow', 'swamp', 'ocean', 'beach', 'road', 'desert'];
+      box.innerHTML = `
+        <div style="font-weight:700; margin-bottom:2px; color:#f2e5c6;">Familias Hex Wesnoth</div>
+        ${keys.map((key) => `<div class="wgs-legend-item"><div class="wgs-legend-color" style="background:${WESNOTH_FAMILIES[key].color};"></div>${WESNOTH_FAMILIES[key].label}</div>`).join('')}
+      `;
     }
   }
 
@@ -459,6 +684,15 @@ export class WorldGenStudioPanel {
     const data = imgData.data;
 
     const worldExtent = 1200; // actual world size
+    if (this.activeLayer === 'hex') {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.fillStyle = '#0a0f16';
+      ctx.fillRect(0, 0, size, size);
+      this._drawHexLayer(ctx, size, worldExtent);
+      this._drawPois(ctx, size, worldExtent);
+      this._updateStats();
+      return;
+    }
     const heavy = this.activeLayer === 'ecosystem' || this.activeLayer === 'streaming';
     const sampleStep = heavy ? 4 : 1;
 
@@ -583,40 +817,7 @@ export class WorldGenStudioPanel {
       this._drawChunkOverlay(ctx, size, worldExtent);
     }
 
-    // Dibujar POIs y puntos de interés si la capa está activa o como overlay
-    const toCanvasCoords = (wx, wz) => ({
-      x: ((wx + worldExtent / 2) / worldExtent) * size,
-      y: ((wz + worldExtent / 2) / worldExtent) * size,
-    });
-
-    const pois = [
-      { name: 'Mirefall', x: VILLAGE.x, z: VILLAGE.z, color: '#d4a84f' },
-      { name: 'Santuario', x: MOONSTONE_SANCTUARY.x, z: MOONSTONE_SANCTUARY.z, color: '#a855f7' },
-      { name: 'Torre Sol', x: SUNKEN_WATCHTOWER.x, z: SUNKEN_WATCHTOWER.z, color: '#06b6d4' },
-      { name: 'Cueva', x: CAVERN.x, z: CAVERN.z, color: '#ef4444' },
-      { name: 'Jefe', x: BOSS_ARENA.x, z: BOSS_ARENA.z, color: '#dc2626' },
-      { name: 'Ruinas', x: RUINS.x, z: RUINS.z, color: '#94a3b8' },
-    ];
-
-    if (this.activeLayer === 'pois' || true) {
-      for (const p of pois) {
-        const pt = toCanvasCoords(p.x, p.z);
-        ctx.beginPath();
-        ctx.arc(pt.x, pt.y, this.activeLayer === 'pois' ? 7 : 5, 0, Math.PI * 2);
-        ctx.fillStyle = p.color;
-        ctx.fill();
-        ctx.lineWidth = 2;
-        ctx.strokeStyle = '#ffffff';
-        ctx.stroke();
-
-        if (this.activeLayer === 'pois') {
-          ctx.fillStyle = '#f2e5c6';
-          ctx.font = '11px sans-serif';
-          ctx.fillText(p.name, pt.x + 10, pt.y + 4);
-        }
-      }
-    }
-
+    this._drawPois(ctx, size, worldExtent);
     this._updateStats();
   }
 }
