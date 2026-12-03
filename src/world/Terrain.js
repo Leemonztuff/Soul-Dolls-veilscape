@@ -3,6 +3,14 @@ import { fbm2D, ridgedFbm2D } from '../util/noise.js';
 import { biomeAt, biomeElevationModifier, BIOMES, BIOME_TEMPERATE, BIOME_MAGICAL, BIOME_SWAMP, DEFAULT_BIOME_SEED } from './Biomes.js';
 import { isLowEndMobile, prefersTouchLayout } from '../util/deviceProfile.js';
 import { applyGhibliTerrainShader, applyRampToonShader } from '../core/ToonShaders.js';
+import {
+  PATH_SEGMENTS,
+  SAMPLED_ROAD_SPLINES,
+  distanceToSplinePath,
+  distanceToSplineRiver,
+  getCarvingField,
+  evaluateCarvedHeight,
+} from './Splines.js';
 
 // Heightfield terrain around the academy and the expanded regions.
 // Height sampling is a pure deterministic function so gameplay code
@@ -13,6 +21,7 @@ const SEGMENTS = 256;
 const CASTLE_PLATEAU = { x: 0, z: -120, radius: 95, height: 26 };
 const LAKE = { x: 210, z: 150, radius: 130, depth: 10 };
 export const DEFAULT_TERRAIN_SEED = 11;
+export const WATER_LEVEL = -2.2;
 
 function angleDiff(a, b) {
   return Math.atan2(Math.sin(a - b), Math.cos(a - b));
@@ -34,7 +43,7 @@ function mountainThresholdDistance(x, z) {
   return baseThreshold + passNW + passE + passS;
 }
 
-export function terrainHeight(x, z, seed = DEFAULT_TERRAIN_SEED, options = {}) {
+export function baseTerrainHeight(x, z, seed = DEFAULT_TERRAIN_SEED, options = {}) {
   const bioSeed = seed === DEFAULT_TERRAIN_SEED ? DEFAULT_BIOME_SEED : seed + 90;
   const scale = options.elevationScale ?? 0.004;
   const oct = options.octaves ?? 5;
@@ -65,62 +74,42 @@ export function terrainHeight(x, z, seed = DEFAULT_TERRAIN_SEED, options = {}) {
   return h;
 }
 
-export const WATER_LEVEL = -2.2;
-export { CASTLE_PLATEAU, LAKE, SIZE as TERRAIN_SIZE, biomeAt };
+export function terrainHeight(x, z, seed = DEFAULT_TERRAIN_SEED, options = {}) {
+  const baseH = baseTerrainHeight(x, z, seed, options);
+  const waterLevel = options.waterLevel ?? WATER_LEVEL;
+  const field = getCarvingField(
+    seed,
+    options,
+    (px, pz) => baseTerrainHeight(px, pz, seed, options),
+    { waterLevel, castlePlateau: CASTLE_PLATEAU }
+  );
+  return evaluateCarvedHeight(x, z, baseH, field);
+}
 
-// Connected road network linking the Academy, Mirefall Village,
-// the Sunken Ring, the Magical Forest Sanctuary, and the Swamp Watchtower.
-export const PATH_SEGMENTS = [
-  // 1. Imperial Approach (South Meadow to Academy Gate)
-  [
-    [30, 120], [22, 80], [10, 52], [16, 34], [8, 6], [-2, -20], [2, -44], [5, -70], [2, -92],
-  ],
-  // 2. Village Fork (Main Road to Mirefall Village)
-  [
-    [22, 80], [55, 110], [90, 150], [125, 195], [146, 238],
-  ],
-  // 3. Swamp Causeway (Mirefall Village into Deep Swamp Watchtower)
-  [
-    [146, 238], [195, 205], [240, 145], [285, 75], [315, 15], [330, -30],
-  ],
-  // 4. Arcane Trail (Main Road west into Magical Forest & Moonstone Sanctuary)
-  [
-    [-2, -20], [-65, -32], [-130, -48], [-195, -58], [-235, -70], [-275, -115], [-310, -155], [-330, -190],
-  ],
-  // 5. Cavern Ridge Trail (Academy North Courtyard to Glimmerdeep Cavern)
-  [
-    [2, -92], [-15, -145], [-30, -195], [-45, -245], [-60, -300],
-  ],
-  // 6. Southern Hermit Overlook Trail
-  [
-    [30, 120], [-20, 150], [-70, 180], [-120, 210], [-170, 240],
-  ],
-];
+export { CASTLE_PLATEAU, LAKE, SIZE as TERRAIN_SIZE, biomeAt, PATH_SEGMENTS };
 
 // Preserved for legacy contract compatibility with test assertions
 export const PATH_POINTS = PATH_SEGMENTS[0];
 
 /**
- * Calculates distance from (x, z) to the nearest road segment in the network.
+ * Calculates distance from (x, z) to the nearest smooth spline road in the network.
  */
 export function distanceToPath(x, z) {
-  let best = Infinity;
-  for (const seg of PATH_SEGMENTS) {
-    for (let i = 0; i < seg.length - 1; i++) {
-      const [ax, az] = seg[i], [bx, bz] = seg[i + 1];
-      const dx = bx - ax, dz = bz - az;
-      const len2 = dx * dx + dz * dz;
-      let t = ((x - ax) * dx + (z - az) * dz) / len2;
-      t = Math.max(0, Math.min(1, t));
-      const px = ax + dx * t, pz = az + dz * t;
-      best = Math.min(best, Math.hypot(x - px, z - pz));
-    }
-  }
-  return best;
+  return distanceToSplinePath(x, z);
+}
+
+/**
+ * Calculates distance from (x, z) to the nearest river channel in the network.
+ */
+export function distanceToRiver(x, z) {
+  return distanceToSplineRiver(x, z);
 }
 
 export class Terrain {
   constructor(scene, seed = DEFAULT_TERRAIN_SEED, options = {}) {
+    this.seed = seed;
+    this.options = options;
+    const waterLevel = options.waterLevel ?? WATER_LEVEL;
     const bioSeed = seed === DEFAULT_TERRAIN_SEED ? DEFAULT_BIOME_SEED : seed + 90;
     const segments = options.segments ?? (isLowEndMobile() ? 160 : (prefersTouchLayout() ? 192 : SEGMENTS));
     const geo = new THREE.PlaneGeometry(SIZE, SIZE, segments, segments);
@@ -129,6 +118,7 @@ export class Terrain {
     const colors = new Float32Array(pos.count * 3);
 
     const sand = new THREE.Color(0x9a8c66);
+    const pebble = new THREE.Color(0x6e6a5c);
     const snow = new THREE.Color(0xdfe4ea);
 
     const grassCol = new THREE.Color();
@@ -184,13 +174,18 @@ export class Terrain {
       tmp.lerp(rockCol, slope);
 
       // Shoreline near water level
-      const beach = 1 - THREE.MathUtils.smoothstep(Math.abs(h - WATER_LEVEL), 0.4, 2.4);
+      const beach = 1 - THREE.MathUtils.smoothstep(Math.abs(h - waterLevel), 0.4, 2.4);
       tmp.lerp(sand, beach * (1 - slope));
 
-      // Dirt pathways with soft, noisy edges
+      // Riverbanks & gravelly riverbeds along carved spline rivers
+      const dRiver = distanceToRiver(x, z);
+      const riverBank = (1 - THREE.MathUtils.smoothstep(dRiver, 1.8 + n * 0.6, 5.4 + n * 0.9)) * (1 - slope * 0.45);
+      tmp.lerp(pebble, riverBank * 0.68);
+
+      // Dirt pathways with soft, noisy edges following smooth spline network
       const dPath = distanceToPath(x, z);
-      const pathMask = 1 - THREE.MathUtils.smoothstep(dPath, 1.3 + n * 0.8, 3.0 + n);
-      tmp.lerp(dirtCol, pathMask * 0.55);
+      const pathMask = 1 - THREE.MathUtils.smoothstep(dPath, 1.4 + n * 0.8, 3.4 + n);
+      tmp.lerp(dirtCol, pathMask * 0.62);
 
       // Snow caps on high mountain peaks
       const snowAmt = THREE.MathUtils.smoothstep(h, 95, 130) * (1 - slope * 0.5);
@@ -270,7 +265,8 @@ float tNoise(vec2 p) {
     this.mesh.castShadow = false;
     scene.add(this.mesh);
 
-    scene.add(this.buildPathRibbon(seed));
+    this.pathRibbon = this.buildPathRibbon(seed, options);
+    scene.add(this.pathRibbon);
   }
 
   setLowDetail(low) {
@@ -285,10 +281,11 @@ float tNoise(vec2 p) {
     if (this._shader) this._shader.uniforms.uSnow.value = s;
   }
 
-  // Draped dirt ribbon following all PATH_SEGMENTS in the network
-  buildPathRibbon(seed = DEFAULT_TERRAIN_SEED) {
+  // Draped dirt ribbon following all smooth Catmull-Rom road splines
+  buildPathRibbon(seed = DEFAULT_TERRAIN_SEED, options = {}) {
     const group = new THREE.Group();
     const halfW = 1.7;
+    const waterLevel = options.waterLevel ?? WATER_LEVEL;
     const pathMat = new THREE.MeshStandardMaterial({
       color: 0x8a6f50,
       roughness: 0.95,
@@ -298,48 +295,51 @@ float tNoise(vec2 p) {
     });
     applyRampToonShader(pathMat, { strength: 0.72 });
 
-    for (const seg of PATH_SEGMENTS) {
-      const positions = [];
-      const uvs = [];
-      const indices = [];
+    for (const poly of SAMPLED_ROAD_SPLINES) {
+      let positions = [];
+      let uvs = [];
+      let indices = [];
       let ring = 0;
 
-      for (let i = 0; i < seg.length - 1; i++) {
-        const [ax, az] = seg[i], [bx, bz] = seg[i + 1];
-        const segLen = Math.hypot(bx - ax, bz - az);
-        const steps = Math.max(2, Math.ceil(segLen / 2));
-        for (let sIdx = 0; sIdx <= steps; sIdx++) {
-          if (i > 0 && sIdx === 0) continue;
-          const t = sIdx / steps;
-          const x = ax + (bx - ax) * t, z = az + (bz - az) * t;
+      const flushSpan = () => {
+        if (ring >= 2) {
+          const geo = new THREE.BufferGeometry();
+          geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(positions), 3));
+          geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(uvs), 2));
+          geo.setIndex(indices);
+          geo.computeVertexNormals();
 
-          let dx = bx - ax, dz = bz - az;
-          const dl = Math.hypot(dx, dz);
-          dx /= dl; dz /= dl;
-          const nx = -dz, nz = dx; // perpendicular
-
-          for (const side of [-1, 1]) {
-            const px = x + nx * halfW * side, pz = z + nz * halfW * side;
-            positions.push(px, terrainHeight(px, pz, seed) + 0.07, pz);
-            uvs.push(side * 0.5 + 0.5, ring * 0.25);
-          }
-          if (ring > 0) {
-            const b0 = (ring - 1) * 2, b1 = ring * 2;
-            indices.push(b0, b1, b0 + 1, b0 + 1, b1, b1 + 1);
-          }
-          ring++;
+          const mesh = new THREE.Mesh(geo, pathMat);
+          mesh.receiveShadow = true;
+          group.add(mesh);
         }
+        positions = [];
+        uvs = [];
+        indices = [];
+        ring = 0;
+      };
+
+      for (const sample of poly.samples) {
+        const centerH = terrainHeight(sample.x, sample.z, seed, options);
+        if (centerH < waterLevel - 0.35) {
+          flushSpan();
+          continue;
+        }
+
+        for (const side of [-1, 1]) {
+          const px = sample.x + sample.nx * halfW * side;
+          const pz = sample.z + sample.nz * halfW * side;
+          positions.push(px, terrainHeight(px, pz, seed, options) + 0.06, pz);
+          uvs.push(side * 0.5 + 0.5, sample.s * 0.14);
+        }
+        if (ring > 0) {
+          const b0 = (ring - 1) * 2, b1 = ring * 2;
+          indices.push(b0, b1, b0 + 1, b0 + 1, b1, b1 + 1);
+        }
+        ring++;
       }
 
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(positions), 3));
-      geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(uvs), 2));
-      geo.setIndex(indices);
-      geo.computeVertexNormals();
-
-      const mesh = new THREE.Mesh(geo, pathMat);
-      mesh.receiveShadow = true;
-      group.add(mesh);
+      flushSpan();
     }
 
     return group;

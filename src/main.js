@@ -165,6 +165,11 @@ hud.onOpenStudio = () => studio.toggle();
 const worldGenStudio = new WorldGenStudioPanel(container, world, (msg) => hud.toast(msg));
 worldGenStudio.onApply = (rules) => {
   world.regenerate(rules);
+  minimap.renderTerrainHeatmap(rules.seed, {
+    elevationScale: rules.elevationScale,
+    octaves: rules.octaves,
+    waterLevel: rules.waterLevel,
+  });
   hud.toast('Mundo regenerado con nuevas reglas procedimentales');
 };
 hud.onOpenWorldGen = () => worldGenStudio.toggle();

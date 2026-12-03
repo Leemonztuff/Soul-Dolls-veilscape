@@ -1,14 +1,22 @@
-import { terrainHeight, WATER_LEVEL, biomeAt } from '../world/Terrain.js';
-import { makeRng, fbm2D } from '../util/noise.js';
+import {
+  terrainHeight,
+  distanceToPath,
+  distanceToRiver,
+  WATER_LEVEL,
+  DEFAULT_TERRAIN_SEED,
+  biomeAt,
+} from '../world/Terrain.js';
+import { SAMPLED_ROAD_SPLINES, SAMPLED_RIVER_SPLINES } from '../world/Splines.js';
+import { DEFAULT_BIOME_SEED, BIOME_MAGICAL, BIOME_SWAMP } from '../world/Biomes.js';
+import { fbm2D } from '../util/noise.js';
 import { VILLAGE, RUINS } from '../world/Settlements.js';
 import { MOONSTONE_SANCTUARY, SUNKEN_WATCHTOWER, HERMIT_OVERLOOK } from '../world/BiomeLandmarks.js';
 import { CAVERN } from '../world/Cavern.js';
 import { BOSS_ARENA } from '../combat/Boss.js';
-import { BIOME_MAGICAL, BIOME_SWAMP } from '../world/Biomes.js';
 
 // Herramienta de visualización de datos y editor de reglas de generación procedimental.
-// Muestra un mapa de calor interactivo en tiempo real con elevaciones, biomas,
-// densidad de vegetación y puntos de interés (POIs), permitiendo ajustar y re-sembrar el mundo.
+// Muestra un mapa de calor interactivo en tiempo real con elevaciones talladas por splines,
+// biomas, densidad de vegetación, red de caminos/ríos y puntos de interés (POIs).
 
 export class WorldGenStudioPanel {
   constructor(container, world, onToast = null) {
@@ -17,17 +25,18 @@ export class WorldGenStudioPanel {
     this.onToast = onToast;
     this.open = false;
 
-    // Reglas de generación editables
+    // Reglas de generación editables (alineadas con los valores reales del mundo)
     this.rules = {
-      seed: 31337,
-      elevationScale: 0.005,
-      octaves: 3,
+      seed: DEFAULT_TERRAIN_SEED,
+      elevationScale: 0.004,
+      octaves: 5,
       vegDensity: 1.0,
       waterLevel: WATER_LEVEL,
       biomeThreshold: 0.5,
     };
 
     this.activeLayer = 'biome'; // biome | elevation | vegetation | pois
+    this._offscreen = null;
     this._buildDOM();
   }
 
@@ -198,24 +207,24 @@ export class WorldGenStudioPanel {
           <div>
             <div class="wgs-section-title">Reglas de Generación</div>
             <div class="wgs-control-group" style="margin-bottom:12px;">
-              <label><span>Semilla (Seed)</span><span id="wgs-val-seed">31337</span></label>
-              <input type="number" id="wgs-seed" value="31337">
+              <label><span>Semilla (Seed)</span><span id="wgs-val-seed">${DEFAULT_TERRAIN_SEED}</span></label>
+              <input type="number" id="wgs-seed" value="${DEFAULT_TERRAIN_SEED}">
             </div>
             <div class="wgs-control-group" style="margin-bottom:12px;">
-              <label><span>Escala de Elevación (Frequency)</span><span id="wgs-val-scale">0.005</span></label>
-              <input type="range" id="wgs-scale" min="0.001" max="0.015" step="0.0005" value="0.005">
+              <label><span>Escala de Elevación (Frequency)</span><span id="wgs-val-scale">0.0040</span></label>
+              <input type="range" id="wgs-scale" min="0.001" max="0.015" step="0.0005" value="0.004">
             </div>
             <div class="wgs-control-group" style="margin-bottom:12px;">
-              <label><span>Octavas de Ruido (Octaves)</span><span id="wgs-val-oct">3</span></label>
-              <input type="range" id="wgs-oct" min="1" max="5" step="1" value="3">
+              <label><span>Octavas de Ruido (Octaves)</span><span id="wgs-val-oct">5</span></label>
+              <input type="range" id="wgs-oct" min="1" max="6" step="1" value="5">
             </div>
             <div class="wgs-control-group" style="margin-bottom:12px;">
               <label><span>Densidad de Vegetación</span><span id="wgs-val-veg">1.0x</span></label>
               <input type="range" id="wgs-veg" min="0.2" max="2.5" step="0.1" value="1.0">
             </div>
             <div class="wgs-control-group" style="margin-bottom:12px;">
-              <label><span>Nivel del Agua</span><span id="wgs-val-water">4.0m</span></label>
-              <input type="range" id="wgs-water" min="0" max="10" step="0.5" value="4">
+              <label><span>Nivel del Agua</span><span id="wgs-val-water">${WATER_LEVEL.toFixed(1)}m</span></label>
+              <input type="range" id="wgs-water" min="-6" max="4" step="0.2" value="${WATER_LEVEL}">
             </div>
           </div>
           <div class="wgs-btn-row">
@@ -232,7 +241,8 @@ export class WorldGenStudioPanel {
             <div class="wgs-legend-item"><div class="wgs-legend-color" style="background:#2d4a28;"></div>Bosque Templado</div>
             <div class="wgs-legend-item"><div class="wgs-legend-color" style="background:#4b2d6b;"></div>Bosque Mágico</div>
             <div class="wgs-legend-item"><div class="wgs-legend-color" style="background:#314227;"></div>Pantano / Humedal</div>
-            <div class="wgs-legend-item"><div class="wgs-legend-color" style="background:#254256;"></div>Agua / Lagos</div>
+            <div class="wgs-legend-item"><div class="wgs-legend-color" style="background:#256384;"></div>Ríos / Lagos</div>
+            <div class="wgs-legend-item"><div class="wgs-legend-color" style="background:#b89864;"></div>Caminos (Splines)</div>
             <div class="wgs-legend-item"><div class="wgs-legend-color" style="background:#8a857c;"></div>Montañas Perimetrales</div>
           </div>
         </div>
@@ -267,7 +277,8 @@ export class WorldGenStudioPanel {
     const waterIn = el.querySelector('#wgs-water');
 
     seedIn.oninput = (e) => {
-      this.rules.seed = parseInt(e.target.value) || 31337;
+      const parsed = parseInt(e.target.value, 10);
+      this.rules.seed = Number.isFinite(parsed) ? parsed : DEFAULT_TERRAIN_SEED;
       el.querySelector('#wgs-val-seed').textContent = this.rules.seed;
       this.redraw();
     };
@@ -277,7 +288,7 @@ export class WorldGenStudioPanel {
       this.redraw();
     };
     octIn.oninput = (e) => {
-      this.rules.octaves = parseInt(e.target.value);
+      this.rules.octaves = parseInt(e.target.value, 10);
       el.querySelector('#wgs-val-oct').textContent = this.rules.octaves;
       this.redraw();
     };
@@ -293,18 +304,18 @@ export class WorldGenStudioPanel {
     };
 
     el.querySelector('#wgs-apply-btn').onclick = () => {
-      this.onApply?.(this.rules);
+      this.onApply?.({ ...this.rules });
       this.onToast?.('Reglas de generación procedimental aplicadas al mundo');
       this.toggle(false);
     };
 
     el.querySelector('#wgs-reset-btn').onclick = () => {
       this.rules = {
-        seed: 31337,
-        elevationScale: 0.005,
-        octaves: 3,
+        seed: DEFAULT_TERRAIN_SEED,
+        elevationScale: 0.004,
+        octaves: 5,
         vegDensity: 1.0,
-        waterLevel: 4.0,
+        waterLevel: WATER_LEVEL,
         biomeThreshold: 0.5,
       };
       seedIn.value = this.rules.seed;
@@ -313,10 +324,10 @@ export class WorldGenStudioPanel {
       vegIn.value = this.rules.vegDensity;
       waterIn.value = this.rules.waterLevel;
       el.querySelector('#wgs-val-seed').textContent = this.rules.seed;
-      el.querySelector('#wgs-val-scale').textContent = this.rules.elevationScale;
+      el.querySelector('#wgs-val-scale').textContent = this.rules.elevationScale.toFixed(4);
       el.querySelector('#wgs-val-oct').textContent = this.rules.octaves;
       el.querySelector('#wgs-val-veg').textContent = '1.0x';
-      el.querySelector('#wgs-val-water').textContent = '4.0m';
+      el.querySelector('#wgs-val-water').textContent = this.rules.waterLevel.toFixed(1) + 'm';
       this.redraw();
     };
   }
@@ -330,31 +341,33 @@ export class WorldGenStudioPanel {
         <div class="wgs-legend-item"><div class="wgs-legend-color" style="background:#2d4a28;"></div>Bosque Templado</div>
         <div class="wgs-legend-item"><div class="wgs-legend-color" style="background:#4b2d6b;"></div>Bosque Mágico</div>
         <div class="wgs-legend-item"><div class="wgs-legend-color" style="background:#314227;"></div>Pantano / Humedal</div>
-        <div class="wgs-legend-item"><div class="wgs-legend-color" style="background:#254256;"></div>Agua / Lagos</div>
+        <div class="wgs-legend-item"><div class="wgs-legend-color" style="background:#256384;"></div>Ríos / Lagos</div>
+        <div class="wgs-legend-item"><div class="wgs-legend-color" style="background:#b89864;"></div>Caminos (Splines)</div>
         <div class="wgs-legend-item"><div class="wgs-legend-color" style="background:#8a857c;"></div>Montañas Perimetrales</div>
       `;
     } else if (this.activeLayer === 'elevation') {
       box.innerHTML = `
-        <div style="font-weight:700; margin-bottom:2px; color:#f2e5c6;">Mapa de Calor (Elevación)</div>
-        <div class="wgs-legend-item"><div class="wgs-legend-color" style="background:#123240;"></div>Bajos / Agua</div>
+        <div style="font-weight:700; margin-bottom:2px; color:#f2e5c6;">Mapa de Calor (Elevación Tallada)</div>
+        <div class="wgs-legend-item"><div class="wgs-legend-color" style="background:#123240;"></div>Lagos y Cauces</div>
         <div class="wgs-legend-item"><div class="wgs-legend-color" style="background:#2d5a3f;"></div>Valles y Praderas</div>
-        <div class="wgs-legend-item"><div class="wgs-legend-color" style="background:#8c7853;"></div>Colinas y Cordilleras</div>
+        <div class="wgs-legend-item"><div class="wgs-legend-color" style="background:#8c7853;"></div>Mesetas y Colinas</div>
         <div class="wgs-legend-item"><div class="wgs-legend-color" style="background:#e0e6ed;"></div>Picos Nevados</div>
       `;
     } else if (this.activeLayer === 'vegetation') {
       box.innerHTML = `
         <div style="font-weight:700; margin-bottom:2px; color:#f2e5c6;">Mapa de Calor (Vegetación)</div>
-        <div class="wgs-legend-item"><div class="wgs-legend-color" style="background:#111d13;"></div>Zona Despejada / Camino</div>
+        <div class="wgs-legend-item"><div class="wgs-legend-color" style="background:#111d13;"></div>Zona Despejada / Camino / Río</div>
         <div class="wgs-legend-item"><div class="wgs-legend-color" style="background:#3da35d;"></div>Densidad Media</div>
         <div class="wgs-legend-item"><div class="wgs-legend-color" style="background:#82ffb1;"></div>Bosque Denso y Flora</div>
       `;
     } else if (this.activeLayer === 'pois') {
       box.innerHTML = `
-        <div style="font-weight:700; margin-bottom:2px; color:#f2e5c6;">Puntos de Interés (POIs)</div>
+        <div style="font-weight:700; margin-bottom:2px; color:#f2e5c6;">Puntos de Interés y Red Spline</div>
         <div class="wgs-legend-item"><div class="wgs-legend-color" style="background:#d4a84f;"></div>Aldea Mirefall</div>
         <div class="wgs-legend-item"><div class="wgs-legend-color" style="background:#a855f7;"></div>Santuario Lunaria</div>
         <div class="wgs-legend-item"><div class="wgs-legend-color" style="background:#06b6d4;"></div>Torres y Vigías</div>
         <div class="wgs-legend-item"><div class="wgs-legend-color" style="background:#ef4444;"></div>Arena del Jefe / Cueva</div>
+        <div class="wgs-legend-item"><div class="wgs-legend-color" style="background:#4fb2d9;"></div>Ríos Catmull-Rom</div>
       `;
     }
   }
@@ -363,57 +376,61 @@ export class WorldGenStudioPanel {
     const canvas = document.getElementById('wgs-heatmap-canvas');
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
-    const size = 512;
-    const imgData = ctx.createImageData(size, size);
+    const outSize = 512;
+    const gridSize = 256;
+
+    if (!this._offscreen) {
+      this._offscreen = document.createElement('canvas');
+      this._offscreen.width = gridSize;
+      this._offscreen.height = gridSize;
+    }
+    const offCtx = this._offscreen.getContext('2d');
+    const imgData = offCtx.createImageData(gridSize, gridSize);
     const data = imgData.data;
 
     const worldExtent = 1000; // -500 to 500
-    const rng = makeRng(this.rules.seed);
+    const bioSeed = this.rules.seed === DEFAULT_TERRAIN_SEED ? DEFAULT_BIOME_SEED : this.rules.seed + 90;
 
-    for (let py = 0; py < size; py++) {
-      for (let px = 0; px < size; px++) {
-        const idx = (py * size + px) * 4;
-        const x = (px / size - 0.5) * worldExtent;
-        const z = (py / size - 0.5) * worldExtent;
+    for (let py = 0; py < gridSize; py++) {
+      for (let px = 0; px < gridSize; px++) {
+        const idx = (py * gridSize + px) * 4;
+        const x = (px / gridSize - 0.5) * worldExtent;
+        const z = (py / gridSize - 0.5) * worldExtent;
 
-        // Simular cálculo de elevación con las reglas del usuario
-        const baseH = fbm2D(x * this.rules.elevationScale, z * this.rules.elevationScale, {
-          octaves: this.rules.octaves,
-          seed: this.rules.seed,
-        }) * 45;
-        const mount = Math.max(0, (Math.hypot(x, z) - 320) * 0.12);
-        const h = baseH + mount;
+        const h = terrainHeight(x, z, this.rules.seed, this.rules);
+        const dPath = distanceToPath(x, z);
+        const dRiver = distanceToRiver(x, z);
 
         let r = 20, g = 30, b = 45;
 
         if (this.activeLayer === 'elevation') {
-          const t = Math.max(0, Math.min(1, (h + 5) / 55));
-          if (h < this.rules.waterLevel) {
-            r = 18; g = 50; b = 64;
+          const t = Math.max(0, Math.min(1, (h + 6) / 65));
+          if (h < this.rules.waterLevel || dRiver < 2.2) {
+            r = 22; g = 68; b = 92;
           } else {
-            r = Math.floor(45 + t * 180);
-            g = Math.floor(60 + t * 170);
-            b = Math.floor(80 + t * 150);
+            r = Math.floor(40 + t * 185);
+            g = Math.floor(62 + t * 170);
+            b = Math.floor(76 + t * 155);
           }
         } else if (this.activeLayer === 'vegetation') {
-          const forestNoise = fbm2D(x * 0.008, z * 0.008, { octaves: 3, seed: this.rules.seed + 11 }) * this.rules.vegDensity;
-          const distToPath = Math.abs(x * 0.4 + z * 0.1) < 15 ? 0.1 : 1.0;
-          const vegVal = Math.max(0, Math.min(1, forestNoise * distToPath));
-          if (h < this.rules.waterLevel || h > 50) {
-            r = 10; g = 15; b = 20;
+          const forestNoise = fbm2D(x * 0.0075, z * 0.0075, { octaves: 3, seed: 77 }) * this.rules.vegDensity;
+          const clearFactor = (dPath < 4.2 || dRiver < 4.8) ? 0.08 : 1.0;
+          const vegVal = Math.max(0, Math.min(1, forestNoise * clearFactor));
+          if (h < this.rules.waterLevel + 1.1 || h > 65) {
+            r = 12; g = 18; b = 26;
           } else {
             r = Math.floor(15 + vegVal * 60);
             g = Math.floor(30 + vegVal * 190);
             b = Math.floor(20 + vegVal * 80);
           }
         } else {
-          // Biome layer
-          if (h < this.rules.waterLevel) {
-            r = 37; g = 66; b = 86; // Agua
-          } else if (mount > 5) {
+          // Biome & POIs base layer
+          if (h < this.rules.waterLevel || dRiver < 2.3) {
+            r = 37; g = 99; b = 132; // Agua y ríos
+          } else if (h > 65) {
             r = 138; g = 133; b = 124; // Montañas
           } else {
-            const bio = biomeAt(x, z);
+            const bio = biomeAt(x, z, bioSeed);
             if (bio.primary === BIOME_MAGICAL) {
               r = 75; g = 45; b = 107; // Mágico
             } else if (bio.primary === BIOME_SWAMP) {
@@ -431,39 +448,70 @@ export class WorldGenStudioPanel {
       }
     }
 
-    ctx.putImageData(imgData, 0, 0);
+    offCtx.putImageData(imgData, 0, 0);
+    ctx.clearRect(0, 0, outSize, outSize);
+    ctx.drawImage(this._offscreen, 0, 0, outSize, outSize);
 
-    // Dibujar POIs y puntos de interés si la capa está activa o como overlay
     const toCanvasCoords = (wx, wz) => ({
-      x: ((wx + worldExtent / 2) / worldExtent) * size,
-      y: ((wz + worldExtent / 2) / worldExtent) * size,
+      x: ((wx + worldExtent / 2) / worldExtent) * outSize,
+      y: ((wz + worldExtent / 2) / worldExtent) * outSize,
     });
 
+    // Trazar cursos de agua Catmull-Rom
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(79, 178, 217, 0.78)';
+    ctx.lineWidth = 3.4;
+    for (const river of SAMPLED_RIVER_SPLINES) {
+      ctx.beginPath();
+      river.samples.forEach((s, i) => {
+        const pt = toCanvasCoords(s.x, s.z);
+        if (i === 0) ctx.moveTo(pt.x, pt.y);
+        else ctx.lineTo(pt.x, pt.y);
+      });
+      ctx.stroke();
+    }
+
+    // Trazar red de caminos Catmull-Rom
+    ctx.strokeStyle = 'rgba(206, 174, 118, 0.78)';
+    ctx.lineWidth = 2.4;
+    for (const road of SAMPLED_ROAD_SPLINES) {
+      ctx.beginPath();
+      road.samples.forEach((s, i) => {
+        const pt = toCanvasCoords(s.x, s.z);
+        if (i === 0) ctx.moveTo(pt.x, pt.y);
+        else ctx.lineTo(pt.x, pt.y);
+      });
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Dibujar POIs y puntos de interés
     const pois = [
       { name: 'Mirefall', x: VILLAGE.x, z: VILLAGE.z, color: '#d4a84f' },
       { name: 'Santuario', x: MOONSTONE_SANCTUARY.x, z: MOONSTONE_SANCTUARY.z, color: '#a855f7' },
       { name: 'Torre Sol', x: SUNKEN_WATCHTOWER.x, z: SUNKEN_WATCHTOWER.z, color: '#06b6d4' },
+      { name: 'Ermitaño', x: HERMIT_OVERLOOK.x, z: HERMIT_OVERLOOK.z, color: '#38bdf8' },
       { name: 'Cueva', x: CAVERN.x, z: CAVERN.z, color: '#ef4444' },
       { name: 'Jefe', x: BOSS_ARENA.x, z: BOSS_ARENA.z, color: '#dc2626' },
       { name: 'Ruinas', x: RUINS.x, z: RUINS.z, color: '#94a3b8' },
     ];
 
-    if (this.activeLayer === 'pois' || true) {
-      for (const p of pois) {
-        const pt = toCanvasCoords(p.x, p.z);
-        ctx.beginPath();
-        ctx.arc(pt.x, pt.y, this.activeLayer === 'pois' ? 7 : 5, 0, Math.PI * 2);
-        ctx.fillStyle = p.color;
-        ctx.fill();
-        ctx.lineWidth = 2;
-        ctx.strokeStyle = '#ffffff';
-        ctx.stroke();
+    for (const p of pois) {
+      const pt = toCanvasCoords(p.x, p.z);
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, this.activeLayer === 'pois' ? 7 : 5, 0, Math.PI * 2);
+      ctx.fillStyle = p.color;
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#ffffff';
+      ctx.stroke();
 
-        if (this.activeLayer === 'pois') {
-          ctx.fillStyle = '#f2e5c6';
-          ctx.font = '11px sans-serif';
-          ctx.fillText(p.name, pt.x + 10, pt.y + 4);
-        }
+      if (this.activeLayer === 'pois') {
+        ctx.fillStyle = '#f2e5c6';
+        ctx.font = '11px sans-serif';
+        ctx.fillText(p.name, pt.x + 10, pt.y + 4);
       }
     }
   }

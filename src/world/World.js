@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { Sky } from './Sky.js';
-import { Terrain, terrainHeight, WATER_LEVEL, biomeAt } from './Terrain.js';
+import { Terrain, terrainHeight, WATER_LEVEL, DEFAULT_TERRAIN_SEED, biomeAt } from './Terrain.js';
 import { Castle } from './Castle.js';
 import { Vegetation } from './Vegetation.js';
 import { Water } from './Water.js';
@@ -21,6 +21,9 @@ export class World {
     if (assetManager) setBuildingAssetManager(assetManager);
     this.mobileMode = prefersTouchLayout();
     this.lowEndMobile = isLowEndMobile();
+    this._terrainSeed = DEFAULT_TERRAIN_SEED;
+    this._terrainOptions = {};
+    this._waterLevel = WATER_LEVEL;
     this._camProbeVec = new THREE.Vector3();
     this._camNearOut = [];
     this._camNearSeen = new Set();
@@ -54,16 +57,15 @@ export class World {
       ]);
     this.water = new Water(scene);
 
-    this.colliders = [
-      ...this.castle.colliders, ...this.settlements.colliders,
-      ...this.cavern.colliders, ...this.classroom.colliders,
-      ...this.biomeLandmarks.colliders,
-      ...this.vegetation.colliders,
-    ];
+    this.cellSize = 24;
+    this._rebuildColliderGrid();
+
     if (assetManager) {
       assetManager.markPersistent(
         this.terrain.mesh,
+        this.terrain.pathRibbon,
         this.water.mesh,
+        this.water.streamGroup,
         this.sky.group,
         this.castle.group,
         this.cavern.group,
@@ -80,8 +82,15 @@ export class World {
         if (fb) assetManager.markPersistent(fb);
       }
     }
-    // Spatial hash for colliders so per-frame queries stay cheap.
-    this.cellSize = 24;
+  }
+
+  _rebuildColliderGrid() {
+    this.colliders = [
+      ...this.castle.colliders, ...this.settlements.colliders,
+      ...this.cavern.colliders, ...this.classroom.colliders,
+      ...this.biomeLandmarks.colliders,
+      ...this.vegetation.colliders,
+    ];
     this.grid = new Map();
     for (const c of this.colliders) {
       let minX, maxX, minZ, maxZ;
@@ -101,20 +110,39 @@ export class World {
   }
 
   regenerate(rules) {
-    if (this.terrain && this.terrain.mesh) {
-      this.scene.remove(this.terrain.mesh);
-      this.terrain.mesh.geometry.dispose();
-      this.terrain.mesh.material.dispose();
+    if (this.terrain) {
+      if (this.terrain.mesh) {
+        this.scene.remove(this.terrain.mesh);
+        this.terrain.mesh.geometry.dispose();
+        this.terrain.mesh.material.dispose();
+      }
+      if (this.terrain.pathRibbon) {
+        this.scene.remove(this.terrain.pathRibbon);
+        this.terrain.pathRibbon.traverse((obj) => {
+          obj.geometry?.dispose?.();
+          obj.material?.dispose?.();
+        });
+      }
     }
     if (this.vegetation && this.vegetation.group) {
       this.scene.remove(this.vegetation.group);
     }
-    this.terrain = new Terrain(this.scene, rules.seed, {
+
+    this._terrainSeed = rules.seed;
+    this._terrainOptions = {
       elevationScale: rules.elevationScale,
       octaves: rules.octaves,
-    });
-    this.waterLevel = rules.waterLevel;
-    this.vegetation = new Vegetation(this.scene,
+      waterLevel: rules.waterLevel,
+    };
+    this._waterLevel = rules.waterLevel;
+
+    this.terrain = new Terrain(this.scene, this._terrainSeed, this._terrainOptions);
+    if (this.water) {
+      this.water.setWaterLevel(this._waterLevel);
+      this.water.rebuildStreams(this._terrainSeed, this._terrainOptions);
+    }
+    this.vegetation = new Vegetation(
+      this.scene,
       [
         ...this.castle.buildingRects, ...this.settlements.buildingRects,
         ...this.classroom.buildingRects, ...this.biomeLandmarks.buildingRects,
@@ -128,18 +156,25 @@ export class World {
         ...this.biomeLandmarks.clearings,
         { x: CAVERN.x, z: CAVERN.z, r: CAVERN.r + 14 },
       ],
-      rules.vegDensity
+      rules.vegDensity,
+      this._terrainSeed,
+      this._terrainOptions,
     );
-    this.scene.add(this.vegetation.group);
+    this._rebuildColliderGrid();
     if (this.assetManager) {
-      this.assetManager.markPersistent(this.terrain.mesh, this.vegetation.group);
+      this.assetManager.markPersistent(
+        this.terrain.mesh,
+        this.terrain.pathRibbon,
+        this.water.streamGroup,
+        this.vegetation.group,
+      );
     }
   }
 
   // Walkable height: terrain, raised by interior floors, the moving stair, and
   // the tops of box colliders you are already standing at or above (ledges).
   groundHeight(x, z, fromY = -Infinity) {
-    let base = terrainHeight(x, z);
+    let base = terrainHeight(x, z, this._terrainSeed, this._terrainOptions);
     if (fromY > -Infinity) {
       const boxes = [];
       for (const c of this.collidersNear(x, z, 1)) {
@@ -162,7 +197,11 @@ export class World {
     return base;
   }
 
-  get waterLevel() { return WATER_LEVEL; }
+  get waterLevel() { return this._waterLevel; }
+  set waterLevel(v) {
+    this._waterLevel = v;
+    if (this.water) this.water.setWaterLevel(v);
+  }
 
   collidersNear(x, z, radius = 2) {
     const out = [];
@@ -206,7 +245,9 @@ export class World {
     for (let i = 1; i <= steps; i++) {
       const d = (i / steps) * maxDist;
       p.copy(from).addScaledVector(dir, d);
-      if (!indoors && p.y < terrainHeight(p.x, p.z) + margin) return Math.max(0.5, d - margin * 2);
+      if (!indoors && p.y < terrainHeight(p.x, p.z, this._terrainSeed, this._terrainOptions) + margin) {
+        return Math.max(0.5, d - margin * 2);
+      }
 
       out.length = 0;
       seen.clear();

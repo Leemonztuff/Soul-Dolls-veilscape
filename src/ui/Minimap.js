@@ -1,9 +1,16 @@
-import { CASTLE_PLATEAU, LAKE, biomeAt } from '../world/Terrain.js';
+import {
+  CASTLE_PLATEAU,
+  WATER_LEVEL,
+  DEFAULT_TERRAIN_SEED,
+  terrainHeight,
+  biomeAt,
+} from '../world/Terrain.js';
+import { SAMPLED_ROAD_SPLINES, SAMPLED_RIVER_SPLINES } from '../world/Splines.js';
+import { DEFAULT_BIOME_SEED } from '../world/Biomes.js';
 import { RUINS, VILLAGE } from '../world/Settlements.js';
 import { CAVERN } from '../world/Cavern.js';
 import { BOSS_ARENA } from '../combat/Boss.js';
 import { MOONSTONE_SANCTUARY, SUNKEN_WATCHTOWER, HERMIT_OVERLOOK } from '../world/BiomeLandmarks.js';
-import { fbm2D } from '../util/noise.js';
 
 // North-up overview of the part of the valley used by the main story and expanded biomes.
 // The terrain continues beyond these bounds, so positions outside the story
@@ -293,19 +300,7 @@ export class Minimap {
       </style>
       <div class="map-head"><span>VALLEY MAP</span><span class="north">N ↑</span></div>
       <div class="map-surface">
-        <canvas id="minimap-heatmap" width="128" height="128" style="position:absolute; inset:0; width:100%; height:100%; border-radius:50%; opacity:0.82; pointer-events:none;"></canvas>
-        <svg class="map-art" viewBox="0 0 200 200" aria-hidden="true">
-          <path d="M111 199 C126 170 130 147 143 128 C154 112 175 103 199 101 L199 199 Z"
-            fill="rgba(35, 93, 116, 0.42)" stroke="rgba(115, 183, 205, 0.34)" stroke-width="1.2"/>
-          <ellipse cx="164" cy="146" rx="31" ry="35"
-            fill="rgba(35, 93, 116, 0.32)" stroke="rgba(115, 183, 205, 0.22)" stroke-width="1"/>
-          <path d="M108 121 C104 106 101 92 102 78 C103 65 99 54 99 42"
-            fill="none" stroke="rgba(191, 165, 112, 0.36)" stroke-width="2.2" stroke-linecap="round"/>
-          <path d="M95 40 L102 31 L109 40 M92 43 L102 35 L112 43"
-            fill="none" stroke="rgba(210, 220, 230, 0.26)" stroke-width="1.2"/>
-          <path d="M20 36 Q49 15 77 26 M122 26 Q159 12 187 44 M12 88 Q28 61 51 63"
-            fill="none" stroke="rgba(157, 181, 162, 0.18)" stroke-width="8" stroke-linecap="round"/>
-        </svg>
+        <canvas id="minimap-heatmap" width="190" height="190" style="position:absolute; inset:0; width:100%; height:100%; border-radius:50%; opacity:0.88; pointer-events:none;"></canvas>
         <div class="map-grid"></div>
         <div class="landmarks"></div>
         <div class="world-markers"></div>
@@ -346,42 +341,82 @@ export class Minimap {
       landmarksEl.appendChild(marker);
     }
 
-    const hmCanvas = el.querySelector('#minimap-heatmap');
-    if (hmCanvas) {
-      const hmCtx = hmCanvas.getContext('2d');
-      const size = 128;
-      const imgData = hmCtx.createImageData(size, size);
-      const data = imgData.data;
-      const worldExtent = 760;
-      for (let py = 0; py < size; py++) {
-        for (let px = 0; px < size; px++) {
-          const idx = (py * size + px) * 4;
-          const x = (px / size - 0.5) * worldExtent;
-          const z = (py / size - 0.5) * worldExtent;
-          const h = fbm2D(x * 0.005, z * 0.005, { octaves: 3, seed: 31337 }) * 45;
-          let r = 24, g = 36, b = 48;
-          if (h < 4.0) {
-            r = 20; g = 52; b = 68;
+    this.renderTerrainHeatmap(DEFAULT_TERRAIN_SEED, {});
+    this._syncWorldMarkers();
+  }
+
+  renderTerrainHeatmap(seed = DEFAULT_TERRAIN_SEED, options = {}) {
+    const hmCanvas = this.el.querySelector('#minimap-heatmap');
+    if (!hmCanvas) return;
+    const hmCtx = hmCanvas.getContext('2d');
+    const size = hmCanvas.width;
+    const waterLevel = options.waterLevel ?? WATER_LEVEL;
+    const bioSeed = seed === DEFAULT_TERRAIN_SEED ? DEFAULT_BIOME_SEED : seed + 90;
+
+    const imgData = hmCtx.createImageData(size, size);
+    const data = imgData.data;
+    for (let py = 0; py < size; py++) {
+      for (let px = 0; px < size; px++) {
+        const idx = (py * size + px) * 4;
+        const x = MAP_MIN + (px / size) * MAP_RANGE;
+        const z = MAP_MIN + (py / size) * MAP_RANGE;
+        const h = terrainHeight(x, z, seed, options);
+        let r = 24, g = 36, b = 48;
+        if (h < waterLevel) {
+          r = 25; g = 72; b = 96;
+        } else if (h > 55) {
+          r = 86; g = 88; b = 82;
+        } else {
+          const bio = biomeAt(x, z, bioSeed);
+          if (bio.primary === 1) {
+            r = 58; g = 34; b = 84;
+          } else if (bio.primary === 2) {
+            r = 38; g = 52; b = 31;
           } else {
-            const bio = biomeAt(x, z);
-            if (bio.primary === 1) { // magical
-              r = 65; g = 38; b = 92;
-            } else if (bio.primary === 2) { // swamp
-              r = 40; g = 55; b = 34;
-            } else {
-              r = 34; g = 56; b = 30; // temperate
-            }
+            r = 36; g = 58; b = 33;
           }
-          data[idx] = r;
-          data[idx + 1] = g;
-          data[idx + 2] = b;
-          data[idx + 3] = 240;
         }
+        data[idx] = r;
+        data[idx + 1] = g;
+        data[idx + 2] = b;
+        data[idx + 3] = 242;
       }
-      hmCtx.putImageData(imgData, 0, 0);
+    }
+    hmCtx.putImageData(imgData, 0, 0);
+
+    const toPx = (wx, wz) => ({
+      x: ((wx - MAP_MIN) / MAP_RANGE) * size,
+      y: ((wz - MAP_MIN) / MAP_RANGE) * size,
+    });
+
+    hmCtx.save();
+    hmCtx.lineCap = 'round';
+    hmCtx.lineJoin = 'round';
+
+    hmCtx.strokeStyle = 'rgba(72, 168, 204, 0.85)';
+    hmCtx.lineWidth = 2.6;
+    for (const river of SAMPLED_RIVER_SPLINES) {
+      hmCtx.beginPath();
+      river.samples.forEach((s, i) => {
+        const pt = toPx(s.x, s.z);
+        if (i === 0) hmCtx.moveTo(pt.x, pt.y);
+        else hmCtx.lineTo(pt.x, pt.y);
+      });
+      hmCtx.stroke();
     }
 
-    this._syncWorldMarkers();
+    hmCtx.strokeStyle = 'rgba(202, 170, 114, 0.78)';
+    hmCtx.lineWidth = 2.0;
+    for (const road of SAMPLED_ROAD_SPLINES) {
+      hmCtx.beginPath();
+      road.samples.forEach((s, i) => {
+        const pt = toPx(s.x, s.z);
+        if (i === 0) hmCtx.moveTo(pt.x, pt.y);
+        else hmCtx.lineTo(pt.x, pt.y);
+      });
+      hmCtx.stroke();
+    }
+    hmCtx.restore();
   }
 
   update(dt = 1 / 60) {

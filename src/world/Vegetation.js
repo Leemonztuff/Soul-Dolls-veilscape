@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { terrainHeight, WATER_LEVEL, CASTLE_PLATEAU, LAKE, distanceToPath, biomeAt } from './Terrain.js';
+import { terrainHeight, WATER_LEVEL, CASTLE_PLATEAU, LAKE, distanceToPath, distanceToRiver, biomeAt, DEFAULT_TERRAIN_SEED } from './Terrain.js';
 import { BIOMES, BIOME_TEMPERATE, BIOME_MAGICAL, BIOME_SWAMP } from './Biomes.js';
 import { MOONSTONE_SANCTUARY, SUNKEN_WATCHTOWER, HERMIT_OVERLOOK } from './BiomeLandmarks.js';
 import { makeRng, fbm2D } from '../util/noise.js';
@@ -10,10 +10,11 @@ import { createBillboard } from './Billboards.js';
 // Vegetación 2D mediante billboards (THREE.Sprite) para árboles, arbustos, rocas,
 // cristales, setas y césped en los biomas Templado, Mágico y Pantano.
 
-function canPlace(x, z) {
-  const h = terrainHeight(x, z);
-  if (h < WATER_LEVEL + 1.1 || h > 65) return false;
-  const slope = Math.abs(terrainHeight(x + 2, z) - h) + Math.abs(terrainHeight(x, z + 2) - h);
+function canPlace(x, z, seed = DEFAULT_TERRAIN_SEED, options = {}) {
+  const waterLevel = options?.waterLevel ?? WATER_LEVEL;
+  const h = terrainHeight(x, z, seed, options);
+  if (h < waterLevel + 1.1 || h > 65) return false;
+  const slope = Math.abs(terrainHeight(x + 2, z, seed, options) - h) + Math.abs(terrainHeight(x, z + 2, seed, options) - h);
   if (slope > 2.3) return false;
 
   const dCastle = Math.hypot(x - CASTLE_PLATEAU.x, z - CASTLE_PLATEAU.z);
@@ -38,18 +39,27 @@ export function isInsideBuildingRect(x, z, buildingRects, margin = 0) {
   return false;
 }
 
-export function canPlaceTreeAt(x, z, buildingRects = [], clearings = []) {
-  if (!canPlace(x, z)) return false;
+export function canPlaceTreeAt(x, z, buildingRects = [], clearings = [], seed = DEFAULT_TERRAIN_SEED, options = {}) {
+  if (!canPlace(x, z, seed, options)) return false;
   if (distanceToPath(x, z) < 4.2) return false;
+  if (distanceToRiver(x, z) < 4.8) return false;
   if (clearings.some((c) => Math.hypot(x - c.x, z - c.z) < c.r)) return false;
   if (isInsideBuildingRect(x, z, buildingRects, 1.8)) return false;
   return true;
 }
 
 export class Vegetation {
-  constructor(scene, buildingRects = [], clearings = [], vegDensityMultiplier = 1.0) {
+  constructor(
+    scene,
+    buildingRects = [],
+    clearings = [],
+    vegDensityMultiplier = 1.0,
+    terrainSeed = DEFAULT_TERRAIN_SEED,
+    terrainOptions = {}
+  ) {
     this.buildingRects = buildingRects;
     this.clearings = clearings;
+    const waterLevel = terrainOptions?.waterLevel ?? WATER_LEVEL;
     const inClearing = (x, z) =>
       clearings.some((c) => Math.hypot(x - c.x, z - c.z) < c.r);
 
@@ -76,13 +86,13 @@ export class Vegetation {
       const x = (rng() - 0.5) * 980;
       const z = (rng() - 0.5) * 980;
 
-      if (!canPlaceTreeAt(x, z, buildingRects, clearings)) continue;
+      if (!canPlaceTreeAt(x, z, buildingRects, clearings, terrainSeed, terrainOptions)) continue;
 
       const bio = biomeAt(x, z);
       const density = fbm2D(x * 0.0075, z * 0.0075, { octaves: 3, seed: 77 });
       if (rng() > density * 1.3) continue;
 
-      const h = terrainHeight(x, z);
+      const h = terrainHeight(x, z, terrainSeed, terrainOptions);
       const s = 2.4 + rng() * 2.2;
 
       let texName = 'arbol_roble.png';
@@ -118,9 +128,10 @@ export class Vegetation {
     for (let i = 0; i < 700; i++) {
       const x = (rng() - 0.5) * 1000;
       const z = (rng() - 0.5) * 1000;
-      const h = terrainHeight(x, z);
-      if (h < WATER_LEVEL + 0.4 || h > 80) continue;
+      const h = terrainHeight(x, z, terrainSeed, terrainOptions);
+      if (h < waterLevel + 0.4 || h > 80) continue;
       if (distanceToPath(x, z) < 3.0) continue;
+      if (distanceToRiver(x, z) < 4.2) continue;
       if (inClearing(x, z)) continue;
       if (isInsideBuildingRect(x, z, buildingRects, 0.8)) continue;
 
@@ -147,9 +158,10 @@ export class Vegetation {
     for (let i = 0; i < GRASS_COUNT; i++) {
       const x = 21 + (rng() - 0.5) * 350;
       const z = 37 + (rng() - 0.5) * 350;
-      const h = terrainHeight(x, z);
-      if (h < WATER_LEVEL + 0.5 || h > 65) continue;
+      const h = terrainHeight(x, z, terrainSeed, terrainOptions);
+      if (h < waterLevel + 0.5 || h > 65) continue;
       if (distanceToPath(x, z) < 2.0) continue;
+      if (distanceToRiver(x, z) < 3.4) continue;
       if (isInsideBuildingRect(x, z, buildingRects)) continue;
 
       const tName = GRASS_TYPES[Math.floor(rng() * GRASS_TYPES.length)];
