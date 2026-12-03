@@ -557,6 +557,19 @@ export class EnemyManager {
       g.onKilled = () => this.onEnemyKilled?.(g);
       this.enemies.push(g);
     }
+    // Wilderness packs selected by the ecosystem rules: shaded forest edges,
+    // dry ridges and wetland margins, always away from roads and landmarks.
+    for (const spawn of world?.enemySpawns ?? []) {
+      if (spawn.kind === 'golem') {
+        const g = new StoneGolem(scene, world, spawn.x, spawn.z, assetManager);
+        g.onKilled = () => this.onEnemyKilled?.(g);
+        this.enemies.push(g);
+      } else {
+        const e = new WispFiend(scene, world, spawn.x, spawn.z, assetManager);
+        e.onKilled = () => this.onEnemyKilled?.(e);
+        this.enemies.push(e);
+      }
+    }
   }
 
   applyCustomModels(modelStore) {

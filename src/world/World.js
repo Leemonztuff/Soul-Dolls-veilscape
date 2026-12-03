@@ -9,6 +9,7 @@ import { Cavern, CAVERN } from './Cavern.js';
 import { Classroom, MovingStair } from './Classroom.js';
 import { BiomeLandmarks } from './BiomeLandmarks.js';
 import { setBuildingAssetManager } from './BuildingAssets.js';
+import { generateEnemySpawns } from './Ecosystem.js';
 import { resolveCapsuleColliders, ledgeHeight } from '../util/collisionMath.js';
 import { isLowEndMobile, prefersTouchLayout } from '../util/deviceProfile.js';
 
@@ -54,6 +55,14 @@ export class World {
       ]);
     this.water = new Water(scene);
 
+    // Ecosystem-driven wilderness encounters are layered on top of the
+    // authored camps by EnemyManager when the real World is available.
+    this.enemySpawns = generateEnemySpawns({ count: 4, seed: 7341 });
+    this.partition = {
+      terrain: this.terrain.partition,
+      vegetation: this.vegetation.partition,
+    };
+
     this.colliders = [
       ...this.castle.colliders, ...this.settlements.colliders,
       ...this.cavern.colliders, ...this.classroom.colliders,
@@ -62,14 +71,14 @@ export class World {
     ];
     if (assetManager) {
       assetManager.markPersistent(
-        this.terrain.mesh,
+        this.terrain.material,
+        this.terrain.groundGrassTex,
         this.water.mesh,
         this.sky.group,
         this.castle.group,
         this.cavern.group,
         this.classroom.group,
         this.stair.mesh,
-        this.vegetation.group,
       );
       for (const item of this.settlements._houseAnchors) {
         const fb = item.anchor.getObjectByName('__fallbackBuilding');
@@ -215,6 +224,7 @@ export class World {
       biomeWeights = biomeAt(playerPos.x, playerPos.z).weights;
     }
     this.sky.update(dt, elapsed, weather, biomeWeights);
+    if (playerPos) this.terrain.update(playerPos);
     this.vegetation.update(dt, elapsed, playerPos);
     this.water.update(dt, elapsed);
     this.castle.update(dt, elapsed, playerPos);

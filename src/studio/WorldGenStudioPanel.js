@@ -1,5 +1,6 @@
-import { terrainHeight, WATER_LEVEL, biomeAt } from '../world/Terrain.js';
-import { makeRng, fbm2D } from '../util/noise.js';
+import { terrainHeight, WATER_LEVEL, biomeAt, flowAt, erosionAt } from '../world/Terrain.js';
+import { ecosystemAt } from '../world/Ecosystem.js';
+import { fbm2D } from '../util/noise.js';
 import { VILLAGE, RUINS } from '../world/Settlements.js';
 import { MOONSTONE_SANCTUARY, SUNKEN_WATCHTOWER, HERMIT_OVERLOOK } from '../world/BiomeLandmarks.js';
 import { CAVERN } from '../world/Cavern.js';
@@ -35,7 +36,10 @@ export class WorldGenStudioPanel {
     const el = document.getElementById('veilspire-worldgen-studio');
     if (el) {
       el.style.display = this.open ? 'flex' : 'none';
-      if (this.open) this.redraw();
+      if (this.open) {
+        this._updateStats();
+        this.redraw();
+      }
     }
   }
 
@@ -123,6 +127,7 @@ export class WorldGenStudioPanel {
           display: flex;
           gap: 10px;
           margin-top: 10px;
+          flex-wrap: wrap;
         }
         .wgs-btn {
           flex: 1;
@@ -192,6 +197,17 @@ export class WorldGenStudioPanel {
               <button class="wgs-btn" data-layer="elevation">Elevación</button>
               <button class="wgs-btn" data-layer="vegetation">Vegetación</button>
               <button class="wgs-btn" data-layer="pois">POIs</button>
+            </div>
+            <div class="wgs-btn-row" style="margin-top:8px;">
+              <button class="wgs-btn" data-layer="flow">Flujo / Erosión</button>
+              <button class="wgs-btn" data-layer="ecosystem">Ecosistema</button>
+              <button class="wgs-btn" data-layer="streaming">Chunks</button>
+            </div>
+          </div>
+          <div>
+            <div class="wgs-section-title">Estado del Mundo</div>
+            <div id="wgs-runtime-stats" style="font-size:11.5px; line-height:1.65; color:#9fb4cd; background:#0d1420; border:1px solid rgba(190,210,235,0.12); border-radius:8px; padding:10px 12px;">
+              Cargando estado de partición…
             </div>
           </div>
           <div>
@@ -319,6 +335,25 @@ export class WorldGenStudioPanel {
     };
   }
 
+  _updateStats() {
+    const el = document.getElementById('wgs-runtime-stats');
+    if (!el) return;
+    const terrain = this.world?.partition?.terrain?.getStats?.();
+    const vegetation = this.world?.partition?.vegetation?.getStats?.();
+    const vein = (stats) => {
+      if (!stats) return 'sin datos';
+      const lods = (stats.lods ?? []).map((n, i) => `L${i}:${n}`).join(' ');
+      return `${stats.loadedChunks}/${stats.totalChunks} chunks · ${lods}`;
+    };
+    el.innerHTML = `
+      <div><strong style="color:#ffd27a;">Terreno</strong> ${vein(terrain)}</div>
+      <div><strong style="color:#ffd27a;">Vegetación</strong> ${vein(vegetation)}</div>
+      <div><strong style="color:#ffd27a;">Erosión</strong> flujo D8 · 4 iteraciones · delta máx. ${'-18 m'}</div>
+      <div><strong style="color:#ffd27a;">Ecosistema</strong> humedad · temperatura · pendiente · Poisson</div>
+      <div><strong style="color:#ffd27a;">Enemigos</strong> ${this.world?.enemySpawns?.length ?? 0} campamentos ecológicos</div>
+    `;
+  }
+
   _updateLegend() {
     const box = document.getElementById('wgs-legend-box');
     if (!box) return;
@@ -354,6 +389,64 @@ export class WorldGenStudioPanel {
         <div class="wgs-legend-item"><div class="wgs-legend-color" style="background:#06b6d4;"></div>Torres y Vigías</div>
         <div class="wgs-legend-item"><div class="wgs-legend-color" style="background:#ef4444;"></div>Arena del Jefe / Cueva</div>
       `;
+    } else if (this.activeLayer === 'flow') {
+      box.innerHTML = `
+        <div style="font-weight:700; margin-bottom:2px; color:#f2e5c6;">Flujo Hidráulico y Erosión</div>
+        <div class="wgs-legend-item"><div class="wgs-legend-color" style="background:#6b5a3e;"></div>Tierra seca / crestas</div>
+        <div class="wgs-legend-item"><div class="wgs-legend-color" style="background:#27606f;"></div>Valle drenado / humedad</div>
+        <div class="wgs-legend-item"><div class="wgs-legend-color" style="background:#5fc9ef;"></div>Río / caudal alto</div>
+        <div class="wgs-legend-item"><div class="wgs-legend-color" style="background:#1b2d3a;"></div>Zona protegida (sin erosión)</div>
+      `;
+    } else if (this.activeLayer === 'ecosystem') {
+      box.innerHTML = `
+        <div style="font-weight:700; margin-bottom:2px; color:#f2e5c6;">Splatting de Ecosistema</div>
+        <div class="wgs-legend-item"><div class="wgs-legend-color" style="background:#24552f;"></div>Bosque húmedo</div>
+        <div class="wgs-legend-item"><div class="wgs-legend-color" style="background:#2f7d78;"></div>Humedal / ribera</div>
+        <div class="wgs-legend-item"><div class="wgs-legend-color" style="background:#9a7a3e;"></div>Árido / ladera rocosa</div>
+        <div class="wgs-legend-item"><div class="wgs-legend-color" style="background:#c9d2d8;"></div>Alpino / cumbres</div>
+        <div class="wgs-legend-item"><div class="wgs-legend-color" style="background:#79a842;"></div>Pradera abierta</div>
+      `;
+    } else if (this.activeLayer === 'streaming') {
+      box.innerHTML = `
+        <div style="font-weight:700; margin-bottom:2px; color:#f2e5c6;">World Partition (Chunks)</div>
+        <div class="wgs-legend-item"><div class="wgs-legend-color" style="background:#2e7d5b;"></div>Chunk cargado (L0)</div>
+        <div class="wgs-legend-item"><div class="wgs-legend-color" style="background:#1f4f74;"></div>Chunk cargado (L1/L2)</div>
+        <div class="wgs-legend-item"><div class="wgs-legend-color" style="background:#1a2230;"></div>Chunk descargado</div>
+      `;
+    }
+  }
+
+  _drawChunkOverlay(ctx, size, worldExtent) {
+    const partition = this.world?.partition?.terrain;
+    const loaded = new Map(
+      (partition?.getLoadedChunkCoords?.() ?? []).map((c) => [`${c.cx}:${c.cz}`, c.lod]),
+    );
+    const chunkSize = partition?.chunkSize ?? 150;
+    const count = Math.max(1, Math.round(worldExtent / chunkSize));
+    const minCoord = Math.floor((-worldExtent / 2) / chunkSize);
+    const toCanvas = (world) => ((world + worldExtent / 2) / worldExtent) * size;
+
+    for (let gz = 0; gz < count; gz++) {
+      for (let gx = 0; gx < count; gx++) {
+        const cx = minCoord + gx;
+        const cz = minCoord + gz;
+        const px = toCanvas(cx * chunkSize);
+        const py = toCanvas(cz * chunkSize);
+        const pw = (chunkSize / worldExtent) * size;
+        const key = `${cx}:${cz}`;
+        if (loaded.has(key)) {
+          const lod = loaded.get(key);
+          ctx.fillStyle = lod === 0 ? 'rgba(46, 125, 91, 0.38)' : 'rgba(31, 79, 116, 0.42)';
+          ctx.fillRect(px, py, pw, pw);
+          ctx.strokeStyle = lod === 0 ? 'rgba(120, 230, 180, 0.85)' : 'rgba(105, 170, 230, 0.7)';
+        } else {
+          ctx.fillStyle = 'rgba(26, 34, 48, 0.34)';
+          ctx.fillRect(px, py, pw, pw);
+          ctx.strokeStyle = 'rgba(190, 210, 235, 0.16)';
+        }
+        ctx.lineWidth = 1;
+        ctx.strokeRect(px + 0.5, py + 0.5, pw - 1, pw - 1);
+      }
     }
   }
 
@@ -365,12 +458,12 @@ export class WorldGenStudioPanel {
     const imgData = ctx.createImageData(size, size);
     const data = imgData.data;
 
-    const worldExtent = 1000; // -500 to 500
-    const rng = makeRng(this.rules.seed);
+    const worldExtent = 1200; // actual world size
+    const heavy = this.activeLayer === 'ecosystem' || this.activeLayer === 'streaming';
+    const sampleStep = heavy ? 4 : 1;
 
-    for (let py = 0; py < size; py++) {
-      for (let px = 0; px < size; px++) {
-        const idx = (py * size + px) * 4;
+    for (let py = 0; py < size; py += sampleStep) {
+      for (let px = 0; px < size; px += sampleStep) {
         const x = (px / size - 0.5) * worldExtent;
         const z = (py / size - 0.5) * worldExtent;
 
@@ -404,6 +497,56 @@ export class WorldGenStudioPanel {
             g = Math.floor(30 + vegVal * 190);
             b = Math.floor(20 + vegVal * 80);
           }
+        } else if (this.activeLayer === 'flow') {
+          const flow = flowAt(x, z);
+          const delta = erosionAt(x, z).delta;
+          if (flow > 0.68) {
+            r = 95; g = 201; b = 239;
+          } else {
+            const t = Math.max(0, Math.min(1, (flow - 0.12) / 0.56));
+            r = Math.floor(112 - t * 42);
+            g = Math.floor(93 + t * 12);
+            b = Math.floor(61 + t * 34);
+          }
+          const carve = Math.max(0, Math.min(1, -delta / 6));
+          r = Math.floor(r * (1 - carve * 0.34));
+          g = Math.floor(g * (1 - carve * 0.22));
+          b = Math.floor(b * (1 - carve * 0.1));
+        } else if (this.activeLayer === 'ecosystem') {
+          const eco = ecosystemAt(x, z);
+          const palette = [
+            [36, 85, 47],    // forest
+            [47, 125, 120],  // wetland
+            [154, 122, 62],  // arid
+            [201, 210, 216], // alpine
+            [121, 168, 66],  // meadow
+          ];
+          const weights = [eco.splat.forest, eco.splat.wetland, eco.splat.arid, eco.splat.alpine, eco.splat.meadow];
+          r = 0; g = 0; b = 0;
+          for (let k = 0; k < palette.length; k++) {
+            r += palette[k][0] * weights[k];
+            g += palette[k][1] * weights[k];
+            b += palette[k][2] * weights[k];
+          }
+          if (eco.flow > 0.72) {
+            r = Math.floor(r * 0.55 + 40);
+            g = Math.floor(g * 0.8 + 28);
+            b = Math.floor(b * 0.85 + 56);
+          }
+        } else if (this.activeLayer === 'streaming') {
+          const actualH = terrainHeight(x, z);
+          if (actualH < WATER_LEVEL) {
+            r = 37; g = 66; b = 86;
+          } else {
+            const bio = biomeAt(x, z);
+            if (bio.primary === BIOME_MAGICAL) {
+              r = 75; g = 45; b = 107;
+            } else if (bio.primary === BIOME_SWAMP) {
+              r = 49; g = 66; b = 39;
+            } else {
+              r = 45; g = 74; b = 40;
+            }
+          }
         } else {
           // Biome layer
           if (h < this.rules.waterLevel) {
@@ -422,14 +565,23 @@ export class WorldGenStudioPanel {
           }
         }
 
-        data[idx] = r;
-        data[idx + 1] = g;
-        data[idx + 2] = b;
-        data[idx + 3] = 255;
+        for (let dy = 0; dy < sampleStep && py + dy < size; dy++) {
+          for (let dx = 0; dx < sampleStep && px + dx < size; dx++) {
+            const idx = ((py + dy) * size + (px + dx)) * 4;
+            data[idx] = r;
+            data[idx + 1] = g;
+            data[idx + 2] = b;
+            data[idx + 3] = 255;
+          }
+        }
       }
     }
 
     ctx.putImageData(imgData, 0, 0);
+
+    if (this.activeLayer === 'streaming') {
+      this._drawChunkOverlay(ctx, size, worldExtent);
+    }
 
     // Dibujar POIs y puntos de interés si la capa está activa o como overlay
     const toCanvasCoords = (wx, wz) => ({
@@ -464,5 +616,7 @@ export class WorldGenStudioPanel {
         }
       }
     }
+
+    this._updateStats();
   }
 }

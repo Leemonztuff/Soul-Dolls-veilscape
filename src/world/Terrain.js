@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { fbm2D, ridgedFbm2D } from '../util/noise.js';
 import { biomeAt, biomeElevationModifier, BIOMES, BIOME_TEMPERATE, BIOME_MAGICAL, BIOME_SWAMP, DEFAULT_BIOME_SEED } from './Biomes.js';
 import { isLowEndMobile, prefersTouchLayout } from '../util/deviceProfile.js';
+import { buildHydraulicField, sampleHydraulicField, sampleDelta, sampleFlow } from './HydraulicErosion.js';
+import { WorldPartition } from './WorldPartition.js';
 
 // Heightfield terrain around the academy and the expanded regions.
 // Height sampling is a pure deterministic function so gameplay code
@@ -9,9 +11,14 @@ import { isLowEndMobile, prefersTouchLayout } from '../util/deviceProfile.js';
 
 const SIZE = 1200;          // world units, square
 const SEGMENTS = 256;
+const CHUNK_GRID = 8;       // 8x8 visual sectors
 const CASTLE_PLATEAU = { x: 0, z: -120, radius: 95, height: 26 };
 const LAKE = { x: 210, z: 150, radius: 130, depth: 10 };
 export const DEFAULT_TERRAIN_SEED = 11;
+
+const EROSION_RESOLUTION = 192;
+const EROSION_ITERATIONS = 4;
+const _erosionFields = new Map();
 
 function angleDiff(a, b) {
   return Math.atan2(Math.sin(a - b), Math.cos(a - b));
@@ -33,7 +40,11 @@ function mountainThresholdDistance(x, z) {
   return baseThreshold + passNW + passE + passS;
 }
 
-export function terrainHeight(x, z, seed = DEFAULT_TERRAIN_SEED) {
+/**
+ * The raw noise/plateau/lake heightfield before hydraulic erosion. The erosion
+ * field must be simulated against this stable surface to stay deterministic.
+ */
+export function baseTerrainHeight(x, z, seed = DEFAULT_TERRAIN_SEED) {
   const bioSeed = seed === DEFAULT_TERRAIN_SEED ? DEFAULT_BIOME_SEED : seed + 90;
 
   // Base rolling hills
@@ -60,6 +71,59 @@ export function terrainHeight(x, z, seed = DEFAULT_TERRAIN_SEED) {
   h = THREE.MathUtils.lerp(h, -LAKE.depth, lakeMask * 0.9);
 
   return h;
+}
+
+// Hydraulic erosion is suppressed around authored landmarks and the road
+// network, so carvings enrich the wilderness without moving the castle,
+// flooding the village, or turning paths into ravines.
+function erosionProtection(x, z) {
+  let mask = 1;
+  const dCastle = Math.hypot(x - CASTLE_PLATEAU.x, z - CASTLE_PLATEAU.z);
+  mask *= THREE.MathUtils.smoothstep(dCastle, CASTLE_PLATEAU.radius * 1.02, CASTLE_PLATEAU.radius * 1.5);
+
+  const dLake = Math.hypot(x - LAKE.x, z - LAKE.z);
+  mask *= THREE.MathUtils.smoothstep(dLake, LAKE.radius * 0.82, LAKE.radius * 1.38);
+
+  const dPath = distanceToPath(x, z);
+  mask *= THREE.MathUtils.smoothstep(dPath, 3.5, 11);
+
+  return mask;
+}
+
+function getErosionField(seed) {
+  let field = _erosionFields.get(seed);
+  if (!field) {
+    field = buildHydraulicField({
+      seed,
+      size: SIZE,
+      resolution: EROSION_RESOLUTION,
+      heightAt: (x, z) => baseTerrainHeight(x, z, seed),
+      protect: erosionProtection,
+      iterations: EROSION_ITERATIONS,
+      rainfall: 1,
+      erosionStrength: 1.55,
+      depositRate: 0.2,
+      smoothing: 0.14,
+    });
+    _erosionFields.set(seed, field);
+  }
+  return field;
+}
+
+/** Height after hydraulic erosion. */
+export function terrainHeight(x, z, seed = DEFAULT_TERRAIN_SEED) {
+  const field = getErosionField(seed);
+  return baseTerrainHeight(x, z, seed) + sampleDelta(field, x, z);
+}
+
+/** Normalized drainage/flow value (0 dry ridge .. 1 river channel). */
+export function flowAt(x, z, seed = DEFAULT_TERRAIN_SEED) {
+  return sampleFlow(getErosionField(seed), x, z);
+}
+
+/** Erosion delta and flow for a point, used by the world-gen studio. */
+export function erosionAt(x, z, seed = DEFAULT_TERRAIN_SEED) {
+  return sampleHydraulicField(getErosionField(seed), x, z);
 }
 
 export const WATER_LEVEL = -2.2;
@@ -116,102 +180,59 @@ export function distanceToPath(x, z) {
   return best;
 }
 
+function disposeTerrainGroup(group) {
+  group.traverse((object) => {
+    if (object.isMesh && object.geometry) object.geometry.dispose();
+  });
+}
+
 export class Terrain {
   constructor(scene, seed = DEFAULT_TERRAIN_SEED, options = {}) {
-    const bioSeed = seed === DEFAULT_TERRAIN_SEED ? DEFAULT_BIOME_SEED : seed + 90;
-    const segments = options.segments ?? (isLowEndMobile() ? 160 : (prefersTouchLayout() ? 192 : SEGMENTS));
-    const geo = new THREE.PlaneGeometry(SIZE, SIZE, segments, segments);
-    geo.rotateX(-Math.PI / 2);
-    const pos = geo.attributes.position;
-    const colors = new Float32Array(pos.count * 3);
+    this.seed = seed;
+    this.scene = scene;
+    this._shader = null;
+    this.segments = options.segments ?? (isLowEndMobile() ? 160 : (prefersTouchLayout() ? 192 : SEGMENTS));
 
-    const sand = new THREE.Color(0x9a8c66);
-    const snow = new THREE.Color(0xdfe4ea);
+    this.material = this._createMaterial();
+    this._grid = this._buildGrid(seed, this.segments);
 
-    const grassCol = new THREE.Color();
-    const grassDryCol = new THREE.Color();
-    const rockCol = new THREE.Color();
-    const dirtCol = new THREE.Color();
-    const tmp = new THREE.Color();
+    const chunkSize = SIZE / CHUNK_GRID;
+    this.partition = new WorldPartition(scene, {
+      chunkSize,
+      loadRadius: 3.2,
+      unloadRadius: 4.2,
+      lodDistances: [220, 400, 900],
+      name: 'terrain-partition',
+      dispose: disposeTerrainGroup,
+    });
+    this.mesh = this.partition.root;
 
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i), z = pos.getZ(i);
-      const h = terrainHeight(x, z, seed);
-      pos.setY(i, h);
+    this._registerChunks();
+    // Prime the sectors around the academy; the first gameplay update moves
+    // the streaming centre to the player.
+    this.partition.update({ x: 0, z: 0 }, true);
 
-      // Query continuous biome weights
-      const bio = biomeAt(x, z, bioSeed);
-      const w = bio.weights;
+    // Low-resolution fallback terrain. Its index buffer skips sectors that
+    // currently have a streamed chunk, so distant ground stays visible while
+    // nearby sectors can load/unload without leaving holes at the horizon.
+    scene.add(this._buildFarMesh(4));
 
-      // Blend palette across biomes
-      const wt = w[BIOME_TEMPERATE], wm = w[BIOME_MAGICAL], ws = w[BIOME_SWAMP];
-      const bt = BIOMES[BIOME_TEMPERATE], bm = BIOMES[BIOME_MAGICAL], bs = BIOMES[BIOME_SWAMP];
+    scene.add(this.buildPathRibbon(seed));
+  }
 
-      grassCol.setRGB(
-        bt.grassBase.r * wt + bm.grassBase.r * wm + bs.grassBase.r * ws,
-        bt.grassBase.g * wt + bm.grassBase.g * wm + bs.grassBase.g * ws,
-        bt.grassBase.b * wt + bm.grassBase.b * wm + bs.grassBase.b * ws
-      );
-
-      grassDryCol.setRGB(
-        bt.grassDry.r * wt + bm.grassDry.r * wm + bs.grassDry.r * ws,
-        bt.grassDry.g * wt + bm.grassDry.g * wm + bs.grassDry.g * ws,
-        bt.grassDry.b * wt + bm.grassDry.b * wm + bs.grassDry.b * ws
-      );
-
-      rockCol.setRGB(
-        bt.rock.r * wt + bm.rock.r * wm + bs.rock.r * ws,
-        bt.rock.g * wt + bm.rock.g * wm + bs.rock.g * ws,
-        bt.rock.b * wt + bm.rock.b * wm + bs.rock.b * ws
-      );
-
-      dirtCol.setRGB(
-        bt.dirt.r * wt + bm.dirt.r * wm + bs.dirt.r * ws,
-        bt.dirt.g * wt + bm.dirt.g * wm + bs.dirt.g * ws,
-        bt.dirt.b * wt + bm.dirt.b * wm + bs.dirt.b * ws
-      );
-
-      // Color by height/slope with organic noise breakup
-      const n = fbm2D(x * 0.02, z * 0.02, { octaves: 3, seed: 41 });
-      tmp.copy(grassCol).lerp(grassDryCol, n);
-
-      // Slope estimate via finite difference
-      const s = Math.abs(terrainHeight(x + 2, z, seed) - h) + Math.abs(terrainHeight(x, z + 2, seed) - h);
-      const slope = THREE.MathUtils.smoothstep(s, 1.2, 3.5);
-      tmp.lerp(rockCol, slope);
-
-      // Shoreline near water level
-      const beach = 1 - THREE.MathUtils.smoothstep(Math.abs(h - WATER_LEVEL), 0.4, 2.4);
-      tmp.lerp(sand, beach * (1 - slope));
-
-      // Dirt pathways with soft, noisy edges
-      const dPath = distanceToPath(x, z);
-      const pathMask = 1 - THREE.MathUtils.smoothstep(dPath, 1.3 + n * 0.8, 3.0 + n);
-      tmp.lerp(dirtCol, pathMask * 0.55);
-
-      // Snow caps on high mountain peaks
-      const snowAmt = THREE.MathUtils.smoothstep(h, 95, 130) * (1 - slope * 0.5);
-      tmp.lerp(snow, snowAmt);
-
-      colors[i * 3] = tmp.r;
-      colors[i * 3 + 1] = tmp.g;
-      colors[i * 3 + 2] = tmp.b;
-    }
-    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    geo.computeVertexNormals();
-
+  _createMaterial() {
     const texLoader = new THREE.TextureLoader();
-    const groundGrassTex = texLoader.load('/Grass_and_clover_ground_texture_56f2c121.jpg');
-    groundGrassTex.wrapS = THREE.RepeatWrapping;
-    groundGrassTex.wrapT = THREE.RepeatWrapping;
-    groundGrassTex.repeat.set(240, 240);
-    groundGrassTex.colorSpace = THREE.SRGBColorSpace;
+    this.groundGrassTex = texLoader.load('/Grass_and_clover_ground_texture_56f2c121.jpg');
+    this.groundGrassTex.wrapS = THREE.RepeatWrapping;
+    this.groundGrassTex.wrapT = THREE.RepeatWrapping;
+    this.groundGrassTex.repeat.set(240, 240);
+    this.groundGrassTex.colorSpace = THREE.SRGBColorSpace;
 
     const mat = new THREE.MeshStandardMaterial({
       vertexColors: true,
       roughness: 0.93,
       metalness: 0.0,
-      map: groundGrassTex,
+      map: this.groundGrassTex,
     });
 
     mat.onBeforeCompile = (shader) => {
@@ -254,12 +275,317 @@ float tNoise(vec2 p) {
       );
     };
 
-    this.mesh = new THREE.Mesh(geo, mat);
-    this.mesh.receiveShadow = true;
-    this.mesh.castShadow = false;
-    scene.add(this.mesh);
+    return mat;
+  }
 
-    scene.add(this.buildPathRibbon(seed));
+  _buildGrid(seed, segments) {
+    const count = (segments + 1) * (segments + 1);
+    const heights = new Float32Array(count);
+    const colors = new Float32Array(count * 3);
+
+    const sand = new THREE.Color(0x9a8c66);
+    const snow = new THREE.Color(0xdfe4ea);
+    const wet = new THREE.Color(0x44584c);
+
+    const grassCol = new THREE.Color();
+    const grassDryCol = new THREE.Color();
+    const rockCol = new THREE.Color();
+    const dirtCol = new THREE.Color();
+    const tmp = new THREE.Color();
+    const step = SIZE / segments;
+
+    for (let j = 0; j <= segments; j++) {
+      const z = -SIZE / 2 + j * step;
+      for (let i = 0; i <= segments; i++) {
+        const x = -SIZE / 2 + i * step;
+        const index = j * (segments + 1) + i;
+        const h = terrainHeight(x, z, seed);
+        heights[index] = h;
+
+        // Query continuous biome weights
+        const bio = biomeAt(x, z, seed === DEFAULT_TERRAIN_SEED ? DEFAULT_BIOME_SEED : seed + 90);
+        const w = bio.weights;
+
+        // Blend palette across biomes
+        const wt = w[BIOME_TEMPERATE], wm = w[BIOME_MAGICAL], ws = w[BIOME_SWAMP];
+        const bt = BIOMES[BIOME_TEMPERATE], bm = BIOMES[BIOME_MAGICAL], bs = BIOMES[BIOME_SWAMP];
+
+        grassCol.setRGB(
+          bt.grassBase.r * wt + bm.grassBase.r * wm + bs.grassBase.r * ws,
+          bt.grassBase.g * wt + bm.grassBase.g * wm + bs.grassBase.g * ws,
+          bt.grassBase.b * wt + bm.grassBase.b * wm + bs.grassBase.b * ws
+        );
+
+        grassDryCol.setRGB(
+          bt.grassDry.r * wt + bm.grassDry.r * wm + bs.grassDry.r * ws,
+          bt.grassDry.g * wt + bm.grassDry.g * wm + bs.grassDry.g * ws,
+          bt.grassDry.b * wt + bm.grassDry.b * wm + bs.grassDry.b * ws
+        );
+
+        rockCol.setRGB(
+          bt.rock.r * wt + bm.rock.r * wm + bs.rock.r * ws,
+          bt.rock.g * wt + bm.rock.g * wm + bs.rock.g * ws,
+          bt.rock.b * wt + bm.rock.b * wm + bs.rock.b * ws
+        );
+
+        dirtCol.setRGB(
+          bt.dirt.r * wt + bm.dirt.r * wm + bs.dirt.r * ws,
+          bt.dirt.g * wt + bm.dirt.g * wm + bs.dirt.g * ws,
+          bt.dirt.b * wt + bm.dirt.b * wm + bs.dirt.b * ws
+        );
+
+        // Color by height/slope with organic noise breakup
+        const n = fbm2D(x * 0.02, z * 0.02, { octaves: 3, seed: 41 });
+        tmp.copy(grassCol).lerp(grassDryCol, n);
+
+        // Slope estimate via finite difference
+        const s = Math.abs(terrainHeight(x + 2, z, seed) - h) + Math.abs(terrainHeight(x, z + 2, seed) - h);
+        const slope = THREE.MathUtils.smoothstep(s, 1.2, 3.5);
+        tmp.lerp(rockCol, slope);
+
+        // Shoreline near water level
+        const beach = 1 - THREE.MathUtils.smoothstep(Math.abs(h - WATER_LEVEL), 0.4, 2.4);
+        tmp.lerp(sand, beach * (1 - slope));
+
+        // Dirt pathways with soft, noisy edges
+        const dPath = distanceToPath(x, z);
+        const pathMask = 1 - THREE.MathUtils.smoothstep(dPath, 1.3 + n * 0.8, 3.0 + n);
+        tmp.lerp(dirtCol, pathMask * 0.55);
+
+        // Damp, dark alluvium along high-flow channels. This makes hydrated
+        // valleys read as carved drainage even before water is rendered.
+        const flowMask = THREE.MathUtils.smoothstep(flowAt(x, z, seed), 0.54, 0.82);
+        tmp.lerp(wet, flowMask * (1 - slope * 0.6) * 0.34);
+
+        // Snow caps on high mountain peaks
+        const snowAmt = THREE.MathUtils.smoothstep(h, 95, 130) * (1 - slope * 0.5);
+        tmp.lerp(snow, snowAmt);
+
+        colors[index * 3] = tmp.r;
+        colors[index * 3 + 1] = tmp.g;
+        colors[index * 3 + 2] = tmp.b;
+      }
+    }
+
+    // Normals are derived from the shared height grid rather than per-chunk
+    // geometry. Adjacent sectors (and LOD levels) therefore agree on lighting
+    // at their borders, avoiding visible seams where chunks meet.
+    const row = segments + 1;
+    const normals = new Float32Array(count * 3);
+    for (let j = 0; j <= segments; j++) {
+      const jPrev = j > 0 ? j - 1 : j;
+      const jNext = j < segments ? j + 1 : j;
+      const spanZ = (jNext - jPrev) * step;
+      for (let i = 0; i <= segments; i++) {
+        const iPrev = i > 0 ? i - 1 : i;
+        const iNext = i < segments ? i + 1 : i;
+        const spanX = (iNext - iPrev) * step;
+        const index = j * row + i;
+        const dhdx = (heights[j * row + iNext] - heights[j * row + iPrev]) / spanX;
+        const dhdz = (heights[jNext * row + i] - heights[jPrev * row + i]) / spanZ;
+        const inv = 1 / Math.sqrt(dhdx * dhdx + 1 + dhdz * dhdz);
+        normals[index * 3] = -dhdx * inv;
+        normals[index * 3 + 1] = inv;
+        normals[index * 3 + 2] = -dhdz * inv;
+      }
+    }
+
+    return { heights, colors, normals, segments, step };
+  }
+
+  _registerChunks() {
+    const minCoord = Math.floor((-SIZE / 2) / this.partition.chunkSize);
+    for (let gz = 0; gz < CHUNK_GRID; gz++) {
+      for (let gx = 0; gx < CHUNK_GRID; gx++) {
+        this.partition.addChunk(
+          minCoord + gx,
+          minCoord + gz,
+          (lod) => this._buildChunkMesh(gx, gz, lod),
+          { rebuildOnLod: true, minLod: 0, maxLod: 2 },
+        );
+      }
+    }
+  }
+
+  _buildChunkMesh(gx, gz, lod) {
+    const { heights, colors, normals, segments, step } = this._grid;
+    const chunkSegments = segments / CHUNK_GRID;
+    const stride = Math.max(1, Math.min(4, 1 << lod));
+    const i0 = gx * chunkSegments;
+    const j0 = gz * chunkSegments;
+    const n = Math.floor(chunkSegments / stride) + 1;
+    const row = segments + 1;
+    const vertexCount = n * n;
+
+    const positions = new Float32Array(vertexCount * 3);
+    const colorAttr = new Float32Array(vertexCount * 3);
+    const normalAttr = new Float32Array(vertexCount * 3);
+    const uvs = new Float32Array(vertexCount * 2);
+
+    for (let vj = 0; vj < n; vj++) {
+      const gj = j0 + Math.min(chunkSegments, vj * stride);
+      for (let vi = 0; vi < n; vi++) {
+        const gi = i0 + Math.min(chunkSegments, vi * stride);
+        const src = gj * row + gi;
+        const dst = vj * n + vi;
+        const x = -SIZE / 2 + gi * step;
+        const z = -SIZE / 2 + gj * step;
+
+        positions[dst * 3] = x;
+        positions[dst * 3 + 1] = heights[src];
+        positions[dst * 3 + 2] = z;
+
+        colorAttr[dst * 3] = colors[src * 3];
+        colorAttr[dst * 3 + 1] = colors[src * 3 + 1];
+        colorAttr[dst * 3 + 2] = colors[src * 3 + 2];
+
+        normalAttr[dst * 3] = normals[src * 3];
+        normalAttr[dst * 3 + 1] = normals[src * 3 + 1];
+        normalAttr[dst * 3 + 2] = normals[src * 3 + 2];
+
+        uvs[dst * 2] = (x + SIZE / 2) / SIZE;
+        uvs[dst * 2 + 1] = (z + SIZE / 2) / SIZE;
+      }
+    }
+
+    const indices = new Uint32Array((n - 1) * (n - 1) * 6);
+    let cursor = 0;
+    for (let vj = 0; vj < n - 1; vj++) {
+      for (let vi = 0; vi < n - 1; vi++) {
+        const a = vj * n + vi;
+        const b = a + 1;
+        const c = a + n;
+        const d = c + 1;
+        indices[cursor++] = a;
+        indices[cursor++] = c;
+        indices[cursor++] = b;
+        indices[cursor++] = b;
+        indices[cursor++] = c;
+        indices[cursor++] = d;
+      }
+    }
+
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geometry.setAttribute('color', new THREE.BufferAttribute(colorAttr, 3));
+    geometry.setAttribute('normal', new THREE.BufferAttribute(normalAttr, 3));
+    geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+    geometry.computeBoundingSphere();
+
+    const mesh = new THREE.Mesh(geometry, this.material);
+    mesh.receiveShadow = true;
+    mesh.castShadow = false;
+    mesh.userData.chunk = { gx, gz, lod };
+    return mesh;
+  }
+
+  /**
+   * Full-world low-detail mesh used as a backdrop. Quads belonging to a loaded
+   * streaming chunk are omitted, so the fallback never overlaps detailed
+   * terrain; unloaded sectors still show ground instead of a hole.
+   */
+  _buildFarMesh(stride = 4) {
+    const { heights, colors, normals, segments, step } = this._grid;
+    const row = segments + 1;
+    const n = Math.floor(segments / stride) + 1;
+    const vertexCount = n * n;
+    const positions = new Float32Array(vertexCount * 3);
+    const colorAttr = new Float32Array(vertexCount * 3);
+    const normalAttr = new Float32Array(vertexCount * 3);
+    const uvs = new Float32Array(vertexCount * 2);
+
+    for (let vj = 0; vj < n; vj++) {
+      const gj = Math.min(segments, vj * stride);
+      for (let vi = 0; vi < n; vi++) {
+        const gi = Math.min(segments, vi * stride);
+        const src = gj * row + gi;
+        const dst = vj * n + vi;
+        const x = -SIZE / 2 + gi * step;
+        const z = -SIZE / 2 + gj * step;
+
+        positions[dst * 3] = x;
+        positions[dst * 3 + 1] = heights[src];
+        positions[dst * 3 + 2] = z;
+
+        colorAttr[dst * 3] = colors[src * 3];
+        colorAttr[dst * 3 + 1] = colors[src * 3 + 1];
+        colorAttr[dst * 3 + 2] = colors[src * 3 + 2];
+
+        normalAttr[dst * 3] = normals[src * 3];
+        normalAttr[dst * 3 + 1] = normals[src * 3 + 1];
+        normalAttr[dst * 3 + 2] = normals[src * 3 + 2];
+
+        uvs[dst * 2] = (x + SIZE / 2) / SIZE;
+        uvs[dst * 2 + 1] = (z + SIZE / 2) / SIZE;
+      }
+    }
+
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geometry.setAttribute('color', new THREE.BufferAttribute(colorAttr, 3));
+    geometry.setAttribute('normal', new THREE.BufferAttribute(normalAttr, 3));
+    geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+
+    const quads = n - 1;
+    const indexArray = new Uint32Array(quads * quads * 6);
+    geometry.setIndex(new THREE.BufferAttribute(indexArray, 1));
+    geometry.setDrawRange(0, 0);
+
+    const mesh = new THREE.Mesh(geometry, this.material);
+    mesh.name = 'terrain-far';
+    mesh.receiveShadow = true;
+    mesh.castShadow = false;
+
+    this._farMesh = { mesh, n, stride, indexArray };
+    this._farRevision = -1;
+    this._refreshFarIndices();
+    return mesh;
+  }
+
+  _refreshFarIndices() {
+    if (!this._farMesh || !this.partition) return;
+    if (this._farRevision === this.partition.revision) return;
+    this._farRevision = this.partition.revision;
+
+    const { mesh, n, indexArray } = this._farMesh;
+    const segments = this._grid.segments;
+    const blocksPerChunk = (segments / CHUNK_GRID) / this._farMesh.stride;
+    const minCoord = Math.floor((-SIZE / 2) / this.partition.chunkSize);
+    const loaded = new Set(
+      this.partition.getLoadedChunkCoords().map((c) => `${c.cx}:${c.cz}`),
+    );
+
+    const quads = n - 1;
+    let cursor = 0;
+    for (let qz = 0; qz < quads; qz++) {
+      const gz = minCoord + Math.floor(qz / blocksPerChunk);
+      for (let qx = 0; qx < quads; qx++) {
+        const gx = minCoord + Math.floor(qx / blocksPerChunk);
+        if (loaded.has(`${gx}:${gz}`)) continue;
+
+        const a = qz * n + qx;
+        const b = a + 1;
+        const c = a + n;
+        const d = c + 1;
+        indexArray[cursor++] = a;
+        indexArray[cursor++] = c;
+        indexArray[cursor++] = b;
+        indexArray[cursor++] = b;
+        indexArray[cursor++] = c;
+        indexArray[cursor++] = d;
+      }
+    }
+
+    const geometry = mesh.geometry;
+    geometry.index.needsUpdate = true;
+    geometry.setDrawRange(0, cursor);
+    geometry.computeBoundingSphere();
+  }
+
+  update(playerPos) {
+    if (playerPos) this.partition.update(playerPos);
+    this._refreshFarIndices();
   }
 
   setLowDetail(low) {

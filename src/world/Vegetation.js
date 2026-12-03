@@ -2,13 +2,20 @@ import * as THREE from 'three';
 import { terrainHeight, WATER_LEVEL, CASTLE_PLATEAU, LAKE, distanceToPath, biomeAt } from './Terrain.js';
 import { BIOMES, BIOME_TEMPERATE, BIOME_MAGICAL, BIOME_SWAMP } from './Biomes.js';
 import { MOONSTONE_SANCTUARY, SUNKEN_WATCHTOWER, HERMIT_OVERLOOK } from './BiomeLandmarks.js';
-import { makeRng, fbm2D } from '../util/noise.js';
-import { opt } from '../util/perfFlags.js';
+import { makeRng } from '../util/noise.js';
+import { poissonDiscSampling } from '../util/poisson.js';
+import { ecosystemAt } from './Ecosystem.js';
 import { isLowEndMobile, prefersTouchLayout } from '../util/deviceProfile.js';
 import { createBillboard } from './Billboards.js';
+import { WorldPartition } from './WorldPartition.js';
 
 // Vegetación 2D mediante billboards (THREE.Sprite) para árboles, arbustos, rocas,
 // cristales, setas y césped en los biomas Templado, Mágico y Pantano.
+//
+// Placement is ecosystem-driven: Poisson-disc points guarantee spacing, then
+// moisture/temperature/slope masks decide whether a point becomes forest,
+// wetland scrub, arid rock or meadow. The resulting sprites are streamed in
+// 110-unit chunks by WorldPartition.
 
 function canPlace(x, z) {
   const h = terrainHeight(x, z);
@@ -46,6 +53,51 @@ export function canPlaceTreeAt(x, z, buildingRects = [], clearings = []) {
   return true;
 }
 
+function clamp01(v) {
+  return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
+const PROP_TYPES = [
+  { name: 'boulder.png', w: 1.8, h: 1.5 },
+  { name: 'crystal.png', w: 1.2, h: 1.8 },
+  { name: 'mushroom.png', w: 0.9, h: 0.9 },
+  { name: 'stump.png', w: 1.0, h: 1.0 },
+  { name: 'arbusto_espinoso.png', w: 1.4, h: 1.2 },
+];
+
+function pickPropType(eco, rng) {
+  const scores = [
+    0.16 + eco.masks.arid * 1.1 + eco.masks.alpine * 0.9 + eco.slope * 0.5,
+    Math.max(0, eco.biome.magical - 0.28) * 2.0 + eco.masks.alpine * 0.6,
+    eco.masks.wetland * 1.35 + eco.moisture * 0.45,
+    eco.masks.forest * 0.8,
+    eco.masks.meadow * 0.7 + eco.masks.arid * 0.5,
+  ];
+  const total = scores.reduce((a, b) => a + b, 0);
+  let roll = rng() * total;
+  for (let i = 0; i < scores.length; i++) {
+    roll -= scores[i];
+    if (roll <= 0) return PROP_TYPES[i];
+  }
+  return PROP_TYPES[PROP_TYPES.length - 1];
+}
+
+function pickTreeTexture(eco, rng) {
+  if (eco.masks.alpine > 0.5) {
+    return rng() < 0.58 ? 'arbol_pino_nieve.png' : 'arbol_pino.png';
+  }
+  if (eco.biome.primary === BIOME_MAGICAL) {
+    return rng() < 0.55 ? 'arbol_hongo_arcano.png' : 'arbol_hongo.png';
+  }
+  if (eco.biome.primary === BIOME_SWAMP || eco.masks.wetland > 0.58) {
+    return rng() < 0.5 ? 'arbol_sauce.png' : 'arbol_pino.png';
+  }
+  if (eco.temperature < 0.44) {
+    return rng() < 0.48 ? 'arbol_pino_nieve.png' : 'arbol_pino.png';
+  }
+  return rng() < 0.5 ? 'arbol_roble.png' : 'arbol_pino.png';
+}
+
 export class Vegetation {
   constructor(scene, buildingRects = [], clearings = []) {
     this.buildingRects = buildingRects;
@@ -53,114 +105,194 @@ export class Vegetation {
     const inClearing = (x, z) =>
       clearings.some((c) => Math.hypot(x - c.x, z - c.z) < c.r);
 
-    this.group = new THREE.Group();
+    const self = this;
     this.treeSprites = [];
     this.propSprites = [];
     this.grassSprites = [];
-    this.treeLodNear = [];
+    // Legacy profiler counters: treeSprites already tracks currently streamed
+    // trees, so the near-LOD accessor can point at it directly.
+    this.treeLodNear = this.treeSprites;
     this.treeLodFar = [];
-    const self = this;
     this.grass = { get count() { return self.grassSprites.length; } };
     this.colliders = [];
+    this.resourceSites = [];
+    this._grassVisible = true;
+
+    this.partition = new WorldPartition(scene, {
+      chunkSize: 110,
+      loadRadius: 3.4,
+      unloadRadius: 4.4,
+      lodDistances: [170, 340, 900],
+      name: 'vegetation-partition',
+      dispose: (group) => this._disposeChunk(group),
+    });
+    this.group = this.partition.root;
 
     const rng = makeRng(4242);
     const lowEnd = isLowEndMobile();
     const mobile = prefersTouchLayout();
 
-    // 1. Árboles en Billboard por Bioma
-    const MAX_TREES = lowEnd ? 350 : (mobile ? 600 : 900);
-    let attempts = 0;
+    this._scatterTrees(rng, lowEnd, mobile);
+    this._scatterProps(rng, lowEnd, mobile, buildingRects, inClearing);
+    this._scatterGrass(rng, lowEnd, mobile, buildingRects);
 
-    while (this.treeSprites.length < MAX_TREES && attempts < MAX_TREES * 16) {
-      attempts++;
-      const x = (rng() - 0.5) * 980;
-      const z = (rng() - 0.5) * 980;
+    // Prime the academy-side sectors so the first rendered frame is dressed.
+    this.partition.update({ x: 0, z: 0 }, true);
+  }
 
-      if (!canPlaceTreeAt(x, z, buildingRects, clearings)) continue;
+  _scatterTrees(rng, lowEnd, mobile) {
+    const maxTrees = lowEnd ? 350 : (mobile ? 600 : 900);
+    const radius = lowEnd ? 21 : (mobile ? 16.5 : 13);
+    const points = poissonDiscSampling({
+      x0: -490,
+      z0: -490,
+      width: 980,
+      height: 980,
+      radius,
+      seed: 4242,
+      maxAttempts: 18,
+      maxPoints: maxTrees * 9,
+    });
 
-      const bio = biomeAt(x, z);
-      const density = fbm2D(x * 0.0075, z * 0.0075, { octaves: 3, seed: 77 });
-      if (rng() > density * 1.3) continue;
+    let placed = 0;
+    for (const point of points) {
+      if (placed >= maxTrees) break;
+      const { x, z } = point;
+      if (!canPlaceTreeAt(x, z, this.buildingRects, this.clearings)) continue;
 
-      const h = terrainHeight(x, z);
+      const eco = ecosystemAt(x, z);
+      const chance = clamp01(eco.suitability.tree * 1.32);
+      if (rng() > chance) continue;
+
       const s = 2.4 + rng() * 2.2;
+      const texture = pickTreeTexture(eco, rng);
+      const y = eco.height + s * 0.75;
 
-      let texName = 'arbol_roble.png';
-      if (bio.primary === BIOME_MAGICAL) {
-        texName = rng() < 0.5 ? 'arbol_hongo_arcano.png' : 'arbol_hongo.png';
-      } else if (bio.primary === BIOME_SWAMP) {
-        texName = rng() < 0.5 ? 'arbol_sauce.png' : 'arbol_pino.png';
-      } else {
-        const cold = h > 35 || fbm2D(x * 0.004, z * 0.004, { seed: 42 }) > 0.6;
-        if (cold) texName = rng() < 0.5 ? 'arbol_pino_nieve.png' : 'arbol_pino.png';
-        else texName = rng() < 0.5 ? 'arbol_roble.png' : 'arbol_pino.png';
-      }
-
-      const sprite = createBillboard(texName, s * 0.9, s * 1.6);
-      sprite.position.set(x, h + s * 0.75, z);
-      this.group.add(sprite);
-      this.treeSprites.push(sprite);
-
+      this._placeSprite(x, z, y, texture, s * 0.9, s * 1.6, 'tree', 2);
       this.colliders.push({
-        type: 'cylinder', x, z, r: 0.35 * (s / 2.5), topY: h + s * 1.4, camBlock: false,
+        type: 'cylinder', x, z, r: 0.35 * (s / 2.5), topY: eco.height + s * 1.4, camBlock: false,
       });
+      placed++;
     }
+  }
 
-    // 2. Rocas, cristales, arbustos y setas decorativas
-    const PROP_TYPES = [
-      { name: 'boulder.png', w: 1.8, h: 1.5, prob: 0.35 },
-      { name: 'crystal.png', w: 1.2, h: 1.8, prob: 0.15 },
-      { name: 'mushroom.png', w: 0.9, h: 0.9, prob: 0.2 },
-      { name: 'stump.png', w: 1.0, h: 1.0, prob: 0.15 },
-      { name: 'arbusto_espinoso.png', w: 1.4, h: 1.2, prob: 0.15 },
-    ];
+  _scatterProps(rng, lowEnd, mobile, buildingRects, inClearing) {
+    const maxProps = lowEnd ? 280 : (mobile ? 480 : 700);
+    const radius = lowEnd ? 15 : (mobile ? 12 : 9.5);
+    const points = poissonDiscSampling({
+      x0: -500,
+      z0: -500,
+      width: 1000,
+      height: 1000,
+      radius,
+      seed: 7331,
+      maxAttempts: 16,
+      maxPoints: maxProps * 14,
+    });
 
-    for (let i = 0; i < 700; i++) {
-      const x = (rng() - 0.5) * 1000;
-      const z = (rng() - 0.5) * 1000;
+    let placed = 0;
+    for (const point of points) {
+      if (placed >= maxProps) break;
+      const { x, z } = point;
       const h = terrainHeight(x, z);
       if (h < WATER_LEVEL + 0.4 || h > 80) continue;
       if (distanceToPath(x, z) < 3.0) continue;
       if (inClearing(x, z)) continue;
       if (isInsideBuildingRect(x, z, buildingRects, 0.8)) continue;
 
-      const rVal = rng();
-      let accum = 0;
-      let chosen = PROP_TYPES[0];
-      for (const pt of PROP_TYPES) {
-        accum += pt.prob;
-        if (rVal <= accum) { chosen = pt; break; }
-      }
+      const eco = ecosystemAt(x, z);
+      const chance = clamp01(0.16 + eco.suitability.resource * 0.82);
+      if (rng() > chance) continue;
 
+      const chosen = pickPropType(eco, rng);
       const s = 0.7 + rng() * 0.9;
-      const sprite = createBillboard(chosen.name, chosen.w * s, chosen.h * s);
-      sprite.position.set(x, h + (chosen.h * s) * 0.4, z);
-      this.group.add(sprite);
-      this.propSprites.push(sprite);
+      const y = eco.height + (chosen.h * s) * 0.4;
+      this._placeSprite(x, z, y, chosen.name, chosen.w * s, chosen.h * s, 'prop', 2);
+
+      if (chosen.name === 'mushroom.png' || chosen.name === 'crystal.png') {
+        this.resourceSites.push({
+          x,
+          z,
+          kind: chosen.name === 'mushroom.png' ? 'mushroom' : 'crystal',
+          moisture: eco.moisture,
+          slope: eco.slope,
+        });
+      }
+      placed++;
     }
+  }
 
-    // 3. Césped alto y flores en 2D (billboards distribuidos)
-    const GRASS_COUNT = lowEnd ? 1200 : (mobile ? 2200 : 4500);
-    this.grassSprites = [];
-    const GRASS_TYPES = ['hierba_alta_clump.png', 'hierba_alta_flower.png', 'flower_patch.png'];
+  _scatterGrass(rng, lowEnd, mobile, buildingRects) {
+    const count = lowEnd ? 1200 : (mobile ? 2200 : 4500);
+    const radius = lowEnd ? 9 : (mobile ? 5.2 : 3.9);
+    const points = poissonDiscSampling({
+      x0: -154,
+      z0: -138,
+      width: 350,
+      height: 350,
+      radius,
+      seed: 5151,
+      maxAttempts: 14,
+      maxPoints: Math.ceil(count * 2.2),
+    });
 
-    for (let i = 0; i < GRASS_COUNT; i++) {
-      const x = 21 + (rng() - 0.5) * 350;
-      const z = 37 + (rng() - 0.5) * 350;
+    const grassTypes = ['hierba_alta_clump.png', 'hierba_alta_flower.png', 'flower_patch.png'];
+    let placed = 0;
+    for (const point of points) {
+      if (placed >= count) break;
+      const { x, z } = point;
       const h = terrainHeight(x, z);
       if (h < WATER_LEVEL + 0.5 || h > 65) continue;
       if (distanceToPath(x, z) < 2.0) continue;
       if (isInsideBuildingRect(x, z, buildingRects)) continue;
 
-      const tName = GRASS_TYPES[Math.floor(rng() * GRASS_TYPES.length)];
-      const s = 0.6 + rng() * 0.8;
-      const sprite = createBillboard(tName, 1.1 * s, 1.1 * s);
-      sprite.position.set(x, h + 0.45 * s, z);
-      this.group.add(sprite);
-      this.grassSprites.push(sprite);
-    }
+      const eco = ecosystemAt(x, z);
+      const chance = clamp01(eco.masks.meadow * 0.88 + eco.masks.wetland * 0.5 + eco.masks.forest * 0.24);
+      if (rng() > chance) continue;
 
-    scene.add(this.group);
+      const texture = grassTypes[Math.floor(rng() * grassTypes.length)];
+      const s = 0.6 + rng() * 0.8;
+      this._placeSprite(x, z, h + 0.45 * s, texture, 1.1 * s, 1.1 * s, 'grass', 1);
+      placed++;
+    }
+  }
+
+  _placeSprite(x, z, y, texture, width, height, kind, maxLod) {
+    this.partition.add(x, z, () => {
+      const sprite = createBillboard(texture, width, height);
+      sprite.position.set(x, y, z);
+      sprite.userData.vegetationKind = kind;
+      if (kind === 'grass') {
+        sprite.userData.forceHidden = !this._grassVisible;
+        this.grassSprites.push(sprite);
+      } else if (kind === 'tree') {
+        this.treeSprites.push(sprite);
+      } else {
+        this.propSprites.push(sprite);
+      }
+      return sprite;
+    }, { minLod: 0, maxLod });
+  }
+
+  _disposeChunk(group) {
+    const sprites = new Set();
+    group.traverse((object) => {
+      if (object.isSprite) sprites.add(object);
+    });
+    if (sprites.size === 0) return;
+
+    const prune = (list) => {
+      for (let i = list.length - 1; i >= 0; i--) {
+        if (sprites.has(list[i])) list.splice(i, 1);
+      }
+    };
+    prune(this.treeSprites);
+    prune(this.propSprites);
+    prune(this.grassSprites);
+
+    for (const sprite of sprites) {
+      sprite.material?.dispose?.();
+    }
   }
 
   setSnow(_s) {
@@ -168,8 +300,11 @@ export class Vegetation {
   }
 
   setQuality({ grass = 1, lowDetailTrees = false, shadows = true, simpleGrass = false } = {}) {
-    const showGrass = grass > 0.1;
-    for (const gs of this.grassSprites) gs.visible = showGrass;
+    this._grassVisible = grass > 0.1;
+    for (const gs of this.grassSprites) {
+      gs.userData.forceHidden = !this._grassVisible;
+    }
+    this.partition.refreshVisibility();
     void lowDetailTrees;
     void shadows;
     void simpleGrass;
@@ -178,6 +313,6 @@ export class Vegetation {
   update(dt, elapsed, playerPos = null) {
     void dt;
     void elapsed;
-    void playerPos;
+    if (playerPos) this.partition.update(playerPos);
   }
 }

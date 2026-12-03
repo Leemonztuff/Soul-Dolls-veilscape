@@ -30,12 +30,11 @@ export class Plants {
     this.group = new THREE.Group();
     this.nodes = [];
     this.harvested = this._load();
-    this.total = NODES.length;
     this.collected = this.harvested.size;
 
     const rng = makeRng(4242);
-    for (const [id, x, z, itemId, count] of NODES) {
-      if (this.harvested.has(id)) continue;
+    const addNode = (id, x, z, itemId, count) => {
+      if (this.harvested.has(id)) return;
       const group = this._build(itemId, rng);
       const y = world.groundHeight(x, z);
       group.position.set(x, y, z);
@@ -48,8 +47,40 @@ export class Plants {
         group,
         pos: new THREE.Vector3(x, y, z),
       });
+    };
+
+    for (const [id, x, z, itemId, count] of NODES) {
+      addNode(id, x, z, itemId, count);
     }
+
+    // Ecosystem-derived reagent patches: mushrooms prefer damp shaded ground,
+    // crystals appear on drier slopes. The rules live in Ecosystem.js and the
+    // candidate sites come from vegetation's moisture/slope-driven scatter.
+    const ecoNodes = this._ecosystemNodes(world);
+    for (const node of ecoNodes) {
+      addNode(node.id, node.x, node.z, node.itemId, node.count);
+    }
+
+    this.total = NODES.length + ecoNodes.length;
     scene.add(this.group);
+  }
+
+  _ecosystemNodes(world) {
+    const sites = world?.vegetation?.resourceSites ?? [];
+    const nodes = [];
+    for (let i = 0; i < sites.length && nodes.length < 10; i++) {
+      const site = sites[i];
+      if (!site || site.slope > 0.9) continue;
+      if (Math.hypot(site.x, site.z) > 430) continue;
+      nodes.push({
+        id: `eco-${site.kind}-${Math.round(site.x)}-${Math.round(site.z)}`,
+        x: site.x,
+        z: site.z,
+        itemId: site.kind === 'mushroom' ? 'emberCap' : 'frostLeaf',
+        count: site.moisture > 0.55 ? 2 : 1,
+      });
+    }
+    return nodes;
   }
 
   _build(itemId, rng) {
